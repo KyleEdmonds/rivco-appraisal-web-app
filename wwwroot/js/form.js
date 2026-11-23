@@ -8,8 +8,10 @@ import {
   getLocalComps, clearLocalComps, importLocalComps, scheduleAutosave,
   resolveCoverPhotoUrl, resolvePhotoUrl, resolveCompPhotoUrl, photoImg, rankCompsBySimilarity,
   isPortfolio, selectParcel, addParcel, removeParcel, computePortfolioAggregate,
+  setCustomMapView, clearCustomMapView,
 } from './core.js';
 import { renderReport, scrollToSection } from './report.js';
+import { interactiveParcelMap } from './mapimg.js';
 
 const TABS = [
   { id: 'cover', label: 'Cover' },
@@ -368,7 +370,21 @@ function pasteImageToSubjectPhotos(f) {
 // Single-photo panel for the cover page. Manages property.subjectImage — the
 // one image shown on the cover. Auto-populates with the GIS satellite map; the
 // user can replace it with an uploaded/pasted photo or remove it (back to GIS).
+// Interactive Leaflet map for the cover's GIS photo. The report cover prints a
+// static composite (mapimg.js), but the form's Cover tab shows a live map so the
+// user can zoom/pan. Leaflet keeps window listeners alive until destroy() is
+// called, so we tear down the previous instance on every re-render.
+let _coverMapCleanup = null;
+// Handle to the live Cover-tab map (exposes getView()) so the "Use this view
+// in report" button can capture the current pan/zoom. Cleared on re-render.
+let _coverMapHandle = null;
+function destroyCoverMap() {
+  if (_coverMapCleanup) { _coverMapCleanup(); _coverMapCleanup = null; }
+  _coverMapHandle = null;
+}
+
 function coverPhotoPanel() {
+  destroyCoverMap();
   const d = state.data;
   const p = d.property;
   const apn = String(p.apn || '').trim();
@@ -389,11 +405,34 @@ function coverPhotoPanel() {
     const url = currentUrl();
     const custom = isCustom();
     const none = isNone();
-    preview.append(
-      url
-        ? photoImg(url, 'Cover photo')
-        : el('div', { class: 'cover-photo-ph' }, 'No image'),
-    );
+    if (custom) {
+      // Explicit uploaded/pasted photo: show the static image.
+      preview.append(url ? photoImg(url, 'Cover photo') : el('div', { class: 'cover-photo-ph' }, 'No image'));
+    } else if (none) {
+      // User removed the photo: no GIS fallback.
+      preview.append(el('div', { class: 'cover-photo-ph' }, 'No image'));
+    } else if (apn) {
+      // GIS default: interactive Leaflet map (matches the PIN page). Fetch the
+      // parcel shape and build a live map; guard against a re-render that
+      // outpaces the fetch (the box may be detached by the time it resolves).
+      // Match the PIN page exactly: use the .pin-map wrapper directly (no extra
+      // .cover-photo-map box). Nesting a 16/9 box inside another 16/9 box with
+      // overflow:hidden mis-sizes the Leaflet tile grid and leaves the satellite
+      // base blank. A .pin-map loading placeholder stands in until the fetch.
+      const box = el('div', { class: 'pin-map pin-map-loading' }, 'Loading map…');
+      preview.append(box);
+      api.getParcelData(apn).then((parcel) => {
+        if (!box.isConnected) return;
+        const handle = interactiveParcelMap(parcel?.shape || '', apn);
+        _coverMapCleanup = handle.destroy;
+        _coverMapHandle = handle;
+        box.replaceWith(handle.el);
+      }).catch(() => {
+        if (box.isConnected) box.replaceWith(el('div', { class: 'cover-photo-ph' }, 'No parcel geometry'));
+      });
+    } else {
+      preview.append(el('div', { class: 'cover-photo-ph' }, 'Set an APN to load the GIS map'));
+    }
     preview.append(el('div', { class: 'cover-photo-label' },
       none ? 'No image'
         : custom ? 'Custom photo'
@@ -402,6 +441,11 @@ function coverPhotoPanel() {
     removeBtn.textContent = none ? 'GIS Map' : 'Remove';
     removeBtn.classList.toggle('danger', !none);
     removeBtn.style.display = (url || none) ? '' : 'none';
+    // "Use this view" / "Reset map" only make sense when the GIS map is showing
+    // (no explicit photo). "Reset" only when a custom view is currently set.
+    const showMap = !custom && !none && apn;
+    useViewBtn.style.display = showMap ? '' : 'none';
+    resetViewBtn.style.display = (showMap && p.customMapView) ? '' : 'none';
   };
 
   const setPhoto = (photo) => {
@@ -437,6 +481,30 @@ function coverPhotoPanel() {
   // Shows "Remove" when a photo is present; "GIS Map" when none is set.
   const removeBtn = el('button', { class: 'btn tiny danger img-mode-btn' }, 'Remove');
   removeBtn.onclick = () => setPhoto(isNone() ? { source: 'gis' } : { source: 'none' });
+
+  // "Reset map" — clear the captured view, restoring the default parcel framing.
+  // Defined before useViewBtn so the "Use this view" handler can reveal it.
+  const resetViewBtn = el('button', { class: 'btn tiny img-mode-btn', title: 'Reset the report map to the default parcel framing' }, '↺ Reset map');
+  resetViewBtn.onclick = () => {
+    clearCustomMapView(state.data);
+    markDirty();
+    renderReport();
+    resetViewBtn.style.display = 'none'; // hide the reset button
+    toast('Report map reset to default');
+  };
+
+  // "Use this view in report" — capture the live map's current pan/zoom and use
+  // it for the report's satellite image instead of the default parcel framing.
+  const useViewBtn = el('button', { class: 'btn tiny img-mode-btn', title: 'Use the current map view for the report’s satellite image' }, '📍 Use this view');
+  useViewBtn.onclick = () => {
+    const view = _coverMapHandle && _coverMapHandle.getView();
+    if (!view || !view.bounds) { toast('Map not ready yet', true); return; }
+    setCustomMapView(state.data, view.bounds);
+    markDirty();
+    renderReport();
+    resetViewBtn.style.display = ''; // reveal the reset button
+    toast('Report map set to current view');
+  };
 
   // Drag & drop onto the panel.
   wrap.ondragover = (e) => { e.preventDefault(); wrap.classList.add('drag'); };
@@ -479,7 +547,7 @@ function coverPhotoPanel() {
     });
   }
 
-  modeBtns.append(searchBtn, uploadBtn, removeBtn);
+  modeBtns.append(searchBtn, uploadBtn, removeBtn, useViewBtn, resetViewBtn);
   wrap.append(
     el('div', { class: 'img-panel-head' }, el('span', { class: 'img-panel-title' }, 'Cover Photo'), modeBtns),
     preview,

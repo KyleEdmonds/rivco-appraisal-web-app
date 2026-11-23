@@ -1817,7 +1817,17 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
 .img-thumb-add-label { font-size: 10px; color: var(--muted-2); text-transform: uppercase; letter-spacing: 0.06em; }
 /* single cover-photo preview (cover tab) */
 .cover-photo-preview { padding: 10px; display: flex; flex-direction: column; gap: 6px; }
-.cover-photo-preview img { width: 100%; max-height: 240px; object-fit: contain; border: 1px solid var(--border-soft); background: var(--bg-soft); }
+/* Scope to direct children only: the Cover tab also embeds an interactive
+   Leaflet map whose tile <img>s live nested inside .pin-map-canvas. A bare
+   `.cover-photo-preview img` selector would hit those tiles too, forcing
+   object-fit:contain + a near-white background that letterboxes/blanks the
+   satellite base. The uploaded cover photo is a direct child, so `> img`
+   targets it without touching the map tiles. */
+.cover-photo-preview > img { width: 100%; max-height: 240px; object-fit: contain; border: 1px solid var(--border-soft); background: var(--bg-soft); }
+/* Interactive Leaflet map in the Cover tab. The Leaflet canvas inside is
+   aspect-ratio 16/9 (.pin-map-canvas), so the box must match that ratio — a
+   fixed height would make the canvas overflow and mis-size the tile grid. */
+.cover-photo-map { width: 100%; aspect-ratio: 16 / 9; border: 1px solid var(--border-soft); background: #1e293b; }
 .cover-photo-ph { width: 100%; aspect-ratio: 4 / 3; display: flex; align-items: center; justify-content: center; border: 1px dashed var(--border-soft); color: var(--muted-2); font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; }
 .cover-photo-label { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
 
@@ -2509,6 +2519,16 @@ tr.tq-done td { color: #94a3b8; }
 .pin-map-attr { font-weight: 400; text-transform: none; letter-spacing: 0; }
 /* Interactive Leaflet parcel map (PIN page). Leaflet adds .leaflet-container
    to the canvas element itself; the base .pin-map-canvas rule already sizes it. */
+/* Leaflet's leaflet.css sets `mix-blend-mode: plus-lighter` on every tile as a
+   workaround for an old Chromium bug (crbug 600120). plus-lighter ADDS the tile
+   pixels to the (light) container background, so the opaque JPEG World Imagery
+   base layer clamps to pure white and the satellite imagery is invisible — only
+   the transparent PNG street-label layer and the vector polygon show. Force the
+   normal blend mode so the satellite base renders correctly. The double-class
+   selector (.pin-map-canvas.leaflet-container) raises specificity to (0,2,2) so
+   it beats leaflet.css's (0,1,2) rule even though leaflet.css loads AFTER
+   app.css in index.html (equal-specificity rules resolve by source order). */
+.pin-map-canvas.leaflet-container img.leaflet-tile { mix-blend-mode: normal !important; }
 .pin-map-compass {
   position: absolute; top: 10px; right: 10px; z-index: 500;
   padding: 2px 8px; font-size: 11px; font-weight: 700; color: #fff;

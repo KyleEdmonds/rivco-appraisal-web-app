@@ -22,6 +22,14 @@ export function mercY(lat) {
   const y = Math.log(Math.tan(Math.PI / 4 + rad / 2)) * MERC_K / Math.PI;
   return Math.max(-MERC_K, Math.min(MERC_K, y));
 }
+// Inverse Web-Mercator (used to map a captured viewport back to lng/lat for
+// tile lookups).
+export function mercToLng(x) { return (x / MERC_K) * 180; }
+export function mercToLat(y) {
+  const clamped = Math.max(-MERC_K, Math.min(MERC_K, y));
+  const lat = 2 * Math.atan(Math.exp((clamped / MERC_K) * Math.PI)) - Math.PI / 2;
+  return (lat * 180) / Math.PI;
+}
 
 // Parse a WKT POLYGON / MULTIPOLYGON into rings of [lng, lat] points. The
 // innermost parenthesized groups are the rings (outer rings + holes).
@@ -216,38 +224,110 @@ function drawApnLabel(ctx, apn, px, py, W, H, fontSize) {
   if (boxY < 2) boxY = 2;
   if (boxX + boxW > W - 2) boxX = W - 2 - boxW;
   if (boxY + boxH > H - 2) boxY = H - 2 - boxH;
-  ctx.fillStyle = 'rgba(15,23,42,0.78)';
+  // Match the PIN page's APN label (.apn-label-box): a semi-transparent white
+  // box with dark text and a soft shadow, no border.
+  ctx.shadowColor = 'rgba(0,0,0,0.25)';
+  ctx.shadowBlur = 3;
+  ctx.shadowOffsetY = 1;
+  ctx.fillStyle = 'rgba(255,255,255,0.5)';
   ctx.fillRect(boxX, boxY, boxW, boxH);
-  ctx.strokeStyle = 'rgba(220,38,38,1)';
-  ctx.lineWidth = 1.5;
-  ctx.strokeRect(boxX, boxY, boxW, boxH);
-  ctx.fillStyle = '#fff';
+  ctx.shadowColor = 'transparent';
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetY = 0;
+  ctx.fillStyle = '#0f172a';
   ctx.fillText(apn, boxX + pad, boxY + pad);
   ctx.restore();
 }
 
 // --- compositing ------------------------------------------------------------
+// The composite renders the SAME ArcGIS tiles the interactive Leaflet map uses
+// (World_Imagery + World_Transportation tile/{z}/{y}/{x}) so the report image
+// matches the cover/parcel page exactly — same imagery (same capture time),
+// same zoom, and full-resolution street labels. The old approach fetched a
+// single `export` PNG (a different resolution → different imagery) and upscaled
+// the labels, which is why the PDF looked different.
+const TILE = 256;
+const MAX_ZOOM = 19; // matches the interactive map's maxZoom
+const IMG_TILE_URL = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
+const LABEL_TILE_URL = 'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}';
+
+// Integer zoom level that makes the bounds' width fill `W` pixels (capped to
+// the interactive map's maxZoom so the imagery matches the live map).
+function zoomForWidth(xmin, xmax, W) {
+  const z = Math.log2((W * 2 * MERC_K) / ((xmax - xmin) * TILE));
+  return Math.min(MAX_ZOOM, Math.max(0, Math.round(z)));
+}
+// Slippy-map tile coordinate for a lng/lat at zoom z.
+function tileXY(lng, lat, z) {
+  const n = Math.pow(2, z);
+  const tx = Math.floor(((lng + 180) / 360) * n);
+  const latRad = (lat * Math.PI) / 180;
+  const ty = Math.floor(((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n);
+  return [tx, ty];
+}
+// The Web-Mercator [xmin, ymin, xmax, ymax] covered by tile (tx, ty) at zoom z.
+function tileBounds(tx, ty, z) {
+  const n = Math.pow(2, z);
+  const x0 = (tx / n) * 2 * MERC_K - MERC_K;
+  const x1 = ((tx + 1) / n) * 2 * MERC_K - MERC_K;
+  const latOf = (t) => (180 / Math.PI) * (2 * Math.atan(Math.exp((1 - (2 * t) / n) * Math.PI)) - Math.PI / 2);
+  const yTop = mercY(latOf(ty));       // north edge (max y)
+  const yBot = mercY(latOf(ty + 1));   // south edge (min y)
+  return [x0, yBot, x1, yTop];
+}
+// Draw every tile in [minTx..maxTx] × [minTy..maxTy] from a tile URL template
+// onto the canvas, positioned by the shared Web-Mercator → pixel mapping.
+async function drawTiles(ctx, url, xmin, ymin, xmax, ymax, W, H, z, minTx, maxTx, minTy, maxTy) {
+  const jobs = [];
+  for (let ty = minTy; ty <= maxTy; ty++)
+    for (let tx = minTx; tx <= maxTx; tx++) {
+      const [bx0, by0, bx1, by1] = tileBounds(tx, ty, z);
+      // Skip tiles that don't overlap the view.
+      if (bx1 <= xmin || bx0 >= xmax || by1 <= ymin || by0 >= ymax) continue;
+      const px = (bx0 - xmin) / (xmax - xmin) * W;
+      const py = (ymax - by1) / (ymax - ymin) * H;
+      const pw = (bx1 - bx0) / (xmax - xmin) * W;
+      const ph = (by1 - by0) / (ymax - ymin) * H;
+      const src = url.replace('{z}', z).replace('{y}', ty).replace('{x}', tx);
+      jobs.push(loadImage(src).then((img) => ctx.drawImage(img, px, py, pw, ph)).catch(() => {}));
+    }
+  await Promise.all(jobs);
+}
+
 // Composite one or more parcels into a single satellite image and return a PNG
 // data URL. `ringsByApn` is an array of { apn, rings } (rings = [lng,lat][]).
 // A single parcel uses the default 0.4 padding and a 15px label; a clustered
 // portfolio passes a tighter padding (0.15) and labels scale with the frame.
-export async function compositeRings(ringsByApn, { padding = 0.4, baseWidth = 1200 } = {}) {
+export async function compositeRings(ringsByApn, { padding = 0.4, baseWidth = 1200, bounds = null } = {}) {
   const allRings = [];
   for (const { rings } of ringsByApn) allRings.push(...rings);
   if (allRings.length === 0) return null;
-  const { xmin, ymin, xmax, ymax, W, H } = mapExtent(allRings, { padding, baseWidth });
+  // When explicit bounds are supplied (a captured interactive-map view), use
+  // them verbatim instead of deriving a parcel-bbox extent. The pixel size is
+  // derived from the bounds' own aspect ratio so the composite is never
+  // stretched — it matches the live map's viewport framing exactly.
+  let xmin, ymin, xmax, ymax, W, H;
+  if (Array.isArray(bounds) && bounds.length === 4 && bounds.every(Number.isFinite)) {
+    [xmin, ymin, xmax, ymax] = bounds;
+    const w = xmax - xmin, h = ymax - ymin;
+    if (w <= 0 || h <= 0) return null;
+    W = baseWidth;
+    H = Math.max(1, Math.round((baseWidth * h) / w));
+  } else {
+    ({ xmin, ymin, xmax, ymax, W, H } = mapExtent(allRings, { padding, baseWidth }));
+  }
 
-  const base = await loadImage(
-    'https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/export' +
-    `?bbox=${xmin},${ymin},${xmax},${ymax}&bboxSR=102100&imageSR=102100` +
-    `&size=${W},${H}&format=png32&f=image`
-  );
   const canvas = document.createElement('canvas');
   canvas.width = W; canvas.height = H;
   const ctx = canvas.getContext('2d');
   ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(base, 0, 0, W, H);
-  await drawStreetLabels(ctx, xmin, ymin, xmax, ymax, W, H);
+  // Render the same ArcGIS tiles the interactive map uses (same zoom → same
+  // imagery + full-resolution street labels).
+  const z = zoomForWidth(xmin, xmax, W);
+  const [minTx, minTy] = tileXY(mercToLng(xmin), mercToLat(ymax), z);
+  const [maxTx, maxTy] = tileXY(mercToLng(xmax), mercToLat(ymin), z);
+  await drawTiles(ctx, IMG_TILE_URL, xmin, ymin, xmax, ymax, W, H, z, minTx, maxTx, minTy, maxTy);
+  await drawTiles(ctx, LABEL_TILE_URL, xmin, ymin, xmax, ymax, W, H, z, minTx, maxTx, minTy, maxTy);
 
   const Pt = ([lng, lat]) => {
     const mx = mercX(lng), my = mercY(lat);
@@ -262,15 +342,13 @@ export async function compositeRings(ringsByApn, { padding = 0.4, baseWidth = 12
       ctx.moveTo(pts[0][0], pts[0][1]);
       for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
       ctx.closePath();
-      ctx.fillStyle = 'rgba(220,38,38,0.18)';
+      ctx.fillStyle = 'rgba(37,99,235,0.28)';
       ctx.fill();
-      ctx.strokeStyle = 'rgba(220,38,38,1)';
-      ctx.lineWidth = 4;
-      ctx.setLineDash([8, 5]);
+      ctx.strokeStyle = 'rgba(37,99,235,0.95)';
+      ctx.lineWidth = 3;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       ctx.stroke();
-      ctx.setLineDash([]);
     }
   // APN labels at each parcel centroid. Font scales with the frame for a
   // clustered portfolio so it stays proportional to the (now larger) parcels.
@@ -279,7 +357,9 @@ export async function compositeRings(ringsByApn, { padding = 0.4, baseWidth = 12
     const c = centroid(rings);
     if (!c) continue;
     const [px, py] = Pt(c);
-    drawApnLabel(ctx, apn, px, py, W, H, labelFont);
+    // Format the APN with dashes (107110015 -> 107-110-015) to match the
+    // interactive map's label.
+    drawApnLabel(ctx, formatApn(apn), px, py, W, H, labelFont);
   }
   return canvas.toDataURL('image/png');
 }
@@ -328,6 +408,25 @@ export async function compositeParcelMap(apns, opts = {}) {
   }));
   if (ringsByApn.length === 0) return null;
   const url = await compositeRings(ringsByApn, opts);
+  if (url && !opts.noCache) cacheSet(key, url);
+  return url;
+}
+
+// Composite a satellite image using an explicit Web-Mercator viewport (the
+// bounds of a captured interactive-map view) instead of a parcel-bbox extent.
+// `ringsByApn` supplies the outlines + APN labels to draw over the imagery.
+// Cached on the rounded bounds + APNs so re-renders don't re-fetch ArcGIS.
+export async function compositeBounds(bounds, ringsByApn, opts = {}) {
+  if (!Array.isArray(bounds) || bounds.length !== 4) return null;
+  const apns = ringsByApn.map((r) => r.apn).sort();
+  const key =
+    'vb|' + apns.join('_') + '|' +
+    bounds.map((b) => Math.round(b * 1e4) / 1e4).join('_') + '|' + (opts.baseWidth ?? 1200);
+  if (!opts.noCache) {
+    const hit = cacheGet(key);
+    if (hit) return hit;
+  }
+  const url = await compositeRings(ringsByApn, { ...opts, bounds });
   if (url && !opts.noCache) cacheSet(key, url);
   return url;
 }
@@ -399,13 +498,35 @@ export function interactiveParcelMap(wkt, apn) {
       L.marker([c[1], c[0]], { icon, interactive: false, keyboard: false }).addTo(map);
     }
     map.fitBounds(L.featureGroup(layers).getBounds().pad(0.35), { maxZoom: 19 });
+    // The container may still be settling its final size (e.g. the Cover tab
+    // builds the map in an async callback). invalidateSize() forces Leaflet to
+    // recompute the tile grid for the real container size so the satellite base
+    // layer isn't left mis-sized/blank.
+    map.invalidateSize();
   };
-  ro = new ResizeObserver(() => { if (!map) init(); });
+  // Before the map exists, a size change means "now is the time to init".
+  // After it exists, a size change (layout shift, pane resize) means Leaflet's
+  // tile grid is stale — invalidateSize() recomputes it so tiles stay aligned.
+  ro = new ResizeObserver(() => { if (!map) init(); else map.invalidateSize(); });
   ro.observe(canvas);
   requestAnimationFrame(init);
 
   return {
     el: wrap,
+    // The map's current viewport as Web-Mercator bounds [xmin, ymin, xmax,
+    // ymax] + zoom, or null until the map is initialized. Used to capture the
+    // user's pan/zoom so the report can composite the exact same view.
+    getView: () => {
+      if (!map) return null;
+      const b = map.getBounds();
+      const sw = b.getSouthWest(), ne = b.getNorthEast();
+      // Web Mercator y is inverted (north = +y), so southwest is the min corner
+      // and northeast the max: [xmin, ymin, xmax, ymax].
+      return {
+        bounds: [mercX(sw.lng), mercY(sw.lat), mercX(ne.lng), mercY(ne.lat)],
+        zoom: map.getZoom(),
+      };
+    },
     destroy: () => {
       if (ro) { ro.disconnect(); ro = null; }
       if (map) { try { map.remove(); } catch { /* already removed */ } map = null; }

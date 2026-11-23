@@ -2,7 +2,7 @@
 // core.js — calculations, model, API, state (ported from src/lib + src/data)
 // ---------------------------------------------------------------------------
 
-import { compositeParcelMap } from './mapimg.js';
+import { compositeParcelMap, compositeBounds, parseWktRings } from './mapimg.js';
 
 const SQFT_PER_ACRE = 43560;
 const round2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
@@ -510,11 +510,36 @@ export function normalizeParcel(parcel) {
 export const GIS_MARKER = 'gis:';
 const gisUrl = (apn) => GIS_MARKER + encodeURIComponent(String(apn).trim());
 
+// A captured interactive-map view (the user's pan/zoom) is stored on the
+// parcel as property.customMapView = { bounds: [xmin, ymin, xmax, ymax] }.
+// The cover photo resolves to this marker so the report composites the exact
+// viewport instead of the default parcel-bbox framing.
+export const CUSTOM_VIEW_MARKER = 'gis:custom:';
+const customViewUrl = (apn, bounds) =>
+  CUSTOM_VIEW_MARKER + encodeURIComponent(String(apn).trim()) + ':' +
+  bounds.map((b) => Math.round(b * 1e6) / 1e6).join(',');
+
 // Swap a GIS marker into a real composited satellite data URL on an <img>.
 // No-op for non-GIS urls. Best-effort: on failure (no geometry / imagery) the
 // image element is removed.
 export async function loadGisImage(imgEl, url) {
   if (!imgEl || typeof url !== 'string' || !url.startsWith(GIS_MARKER)) return;
+  // Custom-view marker: composite the captured interactive-map viewport.
+  if (url.startsWith(CUSTOM_VIEW_MARKER)) {
+    const rest = url.slice(CUSTOM_VIEW_MARKER.length);
+    const sep = rest.indexOf(':');
+    const apn = decodeURIComponent(rest.slice(0, sep));
+    const bounds = rest.slice(sep + 1).split(',').map(Number);
+    try {
+      let rings = [];
+      const r = await fetch('/api/parcel-data/' + encodeURIComponent(apn));
+      if (r.ok) { const j = await r.json(); rings = parseWktRings(j.shape || ''); }
+      const dataUrl = await compositeBounds(bounds, [{ apn, rings }]);
+      if (dataUrl) imgEl.src = dataUrl;
+      else imgEl.remove();
+    } catch { imgEl.remove(); }
+    return;
+  }
   const apn = decodeURIComponent(url.slice(GIS_MARKER.length));
   try {
     const dataUrl = await compositeParcelMap(apn);
@@ -599,12 +624,32 @@ export function resolveSubjectImageUrl(data) {
 // Resolves the effective cover/subject photo URL, honoring an explicit
 // "none" choice. When subjectImage is { source: "none" } the user has
 // deliberately removed the photo, so we return null (no GIS fallback).
-// Otherwise the GIS parcel map is the default when no image is set.
+// Precedence: an explicit photo (upload/Google map/data URL) > a captured
+// interactive-map view (customMapView) > the default GIS parcel framing.
 export function resolveCoverPhotoUrl(data) {
   const p = data?.property;
   if (!p) return null;
   if (p.subjectImage && p.subjectImage.source === 'none') return null;
-  return resolveSubjectImageUrl(data) || (p.apn ? gisUrl(p.apn) : null);
+  const explicit = resolveSubjectImageUrl(data);
+  // An explicit photo (not the GIS satellite marker) wins outright.
+  if (explicit && !explicit.startsWith(GIS_MARKER)) return explicit;
+  // A captured interactive-map view beats the default GIS framing.
+  if (p.customMapView && Array.isArray(p.customMapView.bounds) && p.apn)
+    return customViewUrl(p.apn, p.customMapView.bounds);
+  return explicit || (p.apn ? gisUrl(p.apn) : null);
+}
+
+// Set/clear the captured interactive-map view on the parcel. The bounds are
+// Web-Mercator [xmin, ymin, xmax, ymax] from the live map's getView().
+export function setCustomMapView(data, bounds) {
+  const p = data?.property;
+  if (!p || !Array.isArray(bounds) || bounds.length !== 4) return;
+  p.customMapView = { bounds: bounds.map(Number) };
+}
+export function clearCustomMapView(data) {
+  const p = data?.property;
+  if (!p) return;
+  delete p.customMapView;
 }
 
 // --- comp image resolution ----------------------------------------------------
