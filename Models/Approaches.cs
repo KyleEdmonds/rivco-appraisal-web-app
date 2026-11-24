@@ -35,6 +35,20 @@ public class IncomeApproach
     [JsonPropertyName("pgiPerSf")]
     public double PgiPerSf { get; set; }
 
+    /// <summary>
+    /// Combined vacancy &amp; collection loss rate (% of PGI). Nullable with no
+    /// initializer so documents saved before this field existed deserialize to
+    /// null and the client's normalizeParcel migration (legacy vacancyPct +
+    /// collectionLossPct) fills it in.
+    /// </summary>
+    [JsonPropertyName("vcPct")]
+    public double? VcPct { get; set; }
+
+    /// <summary>Landlord-paid property tax rate (% of EGI); applied for MG / FSG rent types only.</summary>
+    [JsonPropertyName("taxRate")]
+    public double? TaxRate { get; set; }
+
+    // Legacy split fields — kept so pre-migration documents still round-trip.
     [JsonPropertyName("vacancyPct")]
     public double VacancyPct { get; set; } = 5;
 

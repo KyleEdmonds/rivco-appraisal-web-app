@@ -18,11 +18,11 @@ function reportTitle(d) {
   if (caseType === 'general') return 'Property Valuation Report';
   return 'Transfer Valuation Report';
 }
-function sheet(page, total, content) {
+function sheet(page, total, content, extraClass) {
   const p = state.data.property;
   const t = state.tenant;
   const brand = `${t.countyName || 'County of Riverside'} - ${t.officeName || 'Office of the Assessor'}`;
-  return el('div', { class: 'sheet' },
+  return el('div', { class: extraClass ? `sheet ${extraClass}` : 'sheet' },
     el('div', { class: 'sheet-masthead' },
       el('div', { class: 'brand' },
         el('img', { class: 'seal', src: t.sealUrl || '/img/seal.png', alt: '' }),
@@ -64,10 +64,11 @@ function kv(pairs) {
   );
 }
 
-function table(headers, rows) {
+function table(headers, rows, footer) {
   return el('table', { class: 'report-table' },
     el('thead', {}, el('tr', {}, headers.map((h) => el('th', {}, h)))),
     el('tbody', {}, rows.map((r) => el('tr', {}, r.map((c) => el('td', {}, c ?? '—'))))),
+    footer ? el('tfoot', {}, el('tr', {}, footer.map((c) => el('td', {}, c ?? '—')))) : null,
   );
 }
 
@@ -661,49 +662,75 @@ function salesSheet(d, comp) {
   );
 }
 
-function incomeSheet(d, comp) {
+// --- combined approaches + reconciliation page --------------------------------
+// Mirrors the workflows project's IncomeReconciliationSheet: income, cost, and
+// reconciliation share a single page. Each section carries a data-anchor so
+// the left-pane tabs can scroll the preview to that section of the page.
+// Schedule rows: "Less:" lines are indented and red, zero deductions are
+// omitted, and each approach's final value is a navy bar.
+function schedLine(label, value, opts = {}) {
+  return el('div', { class: `sched-row${opts.indent ? ' indent' : ''}` },
+    el('span', { class: 's-label' }, label),
+    el('span', { class: `s-value${opts.neg ? ' neg' : ''}` }, value),
+  );
+}
+function schedValueBar(label, value) {
+  return el('div', { class: 'sched-row strong' },
+    el('span', { class: 's-label' }, label),
+    el('span', { class: 's-value' }, value),
+  );
+}
+
+function incomeSection(d, comp) {
   const i = comp.income;
+  const gfa = d.improvements.primary.grossFloorArea;
+  const grossLease = d.income.rentType === 'MG' || d.income.rentType === 'FSG';
+  const rows = [
+    ['Rent Type', d.income.rentType],
+    ['PGI Rate ($/SF/mo)', `$${Number(d.income.pgiPerSf || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`],
+    gfa > 0 ? ['Gross Floor Area', `${fmtNumber(gfa)} SF`] : null,
+    ['Total Potential Gross Income', fmtCurrency(i.totalPgi)],
+    i.vcLoss > 0 ? [`Less: Vacancy & Collection (${fmtPct(d.income.vcPct)})`, `(${fmtCurrency(i.vcLoss)})`, { indent: true, neg: true }] : null,
+    ['Effective Gross Income', fmtCurrency(i.effectiveGrossIncome)],
+    i.operatingExpenses > 0 ? [`Less: Operating Expenses (${fmtPct(d.income.operatingExpensePct)})`, `(${fmtCurrency(i.operatingExpenses)})`, { indent: true, neg: true }] : null,
+    grossLease && i.propertyTaxes > 0 ? [`Less: Property Taxes (${fmtPct(d.income.taxRate)})`, `(${fmtCurrency(i.propertyTaxes)})`, { indent: true, neg: true }] : null,
+    ['Net Operating Income', fmtCurrency(i.netOperatingIncome)],
+    ['Overall Rate', fmtPct(i.overallRate)],
+    ['Capitalization Rate', fmtPct(d.income.capRate)],
+  ].filter(Boolean);
   return el('div', {},
     heading('Income Approach'),
-    kv([
-      ['Rent Type', d.income.rentType],
-      ['PGI ($/SF/mo)', fmtNumber(d.income.pgiPerSf)],
-      ['Gross Floor Area', `${fmtNumber(d.improvements.primary.grossFloorArea)} SF`],
-      ['Total Potential Gross Income', fmtCurrency(i.totalPgi)],
-      [`Less: Vacancy (${fmtPct(d.income.vacancyPct)})`, `(${fmtCurrency(i.vacancyLoss)})`],
-      [`Less: Collection Loss (${fmtPct(d.income.collectionLossPct)})`, `(${fmtCurrency(i.collectionLoss)})`],
-      ['Effective Gross Income', fmtCurrency(i.effectiveGrossIncome)],
-      [`Less: Operating Expenses (${fmtPct(d.income.operatingExpensePct)})`, `(${fmtCurrency(i.operatingExpenses)})`],
-      ['Net Operating Income', fmtCurrency(i.netOperatingIncome)],
-      [`Capitalization Rate (${fmtPct(d.income.capRate)})`, ''],
-    ]),
-    el('div', { class: 'value-line' }, `Value by Income: ${fmtCurrency(i.valueByIncome)}`),
+    el('div', { class: 'sched' },
+      ...rows.map(([label, value, opts]) => schedLine(label, value, opts)),
+      schedValueBar('Value by Income Approach', fmtCurrency(i.valueByIncome)),
+    ),
     d.income.incomeNotes ? el('p', { class: 'notes' }, d.income.incomeNotes) : null,
   );
 }
 
-function costSheet(d, comp) {
+function costSection(d, comp) {
   const c = comp.cost;
   const imp = d.improvements.primary;
   return el('div', {},
     heading('Cost Approach'),
-    kv([
-      ['Building', imp.name],
-      ['Gross Floor Area', `${fmtNumber(imp.grossFloorArea)} SF`],
-      ['Unit Cost ($/SF)', fmtNumber(imp.unitCost)],
-      ['Cost of New Improvements', fmtCurrency(c.costNewImprovements)],
-      [`Less: Physical Depreciation (${fmtPct(d.cost.physicalDepreciationPct)})`, `(${fmtCurrency(c.physicalDepreciation)})`],
-      ['Less: Functional Depreciation', `(${fmtCurrency(d.cost.functionalDepreciation)})`],
-      ['Less: Economic Depreciation', `(${fmtCurrency(d.cost.economicDepreciation)})`],
-      ['Depreciated Cost of Improvements', fmtCurrency(c.depreciatedCost)],
-      ['Plus: Land Value', fmtCurrency(d.land.landValue)],
-    ]),
-    el('div', { class: 'value-line' }, `Value by Cost: ${fmtCurrency(c.valueByCost)}`),
+    el('div', { class: 'sched' },
+      schedLine('Building', imp.name),
+      schedLine('Gross Floor Area', `${fmtNumber(imp.grossFloorArea)} SF`),
+      schedLine('Unit Cost ($/SF)', fmtNumber(imp.unitCost)),
+      schedLine('Cost of New Improvements', fmtCurrency(c.costNewImprovements)),
+      c.physicalDepreciation > 0 ? schedLine(`Less: Physical Depreciation (${fmtPct(d.cost.physicalDepreciationPct)})`, `(${fmtCurrency(c.physicalDepreciation)})`, { indent: true, neg: true }) : null,
+      c.functionalDepreciation > 0 ? schedLine('Less: Functional Depreciation', `(${fmtCurrency(c.functionalDepreciation)})`, { indent: true, neg: true }) : null,
+      c.economicDepreciation > 0 ? schedLine('Less: Economic Depreciation', `(${fmtCurrency(c.economicDepreciation)})`, { indent: true, neg: true }) : null,
+      c.totalDepreciation > 0 ? schedLine('Total Depreciation', `(${fmtCurrency(c.totalDepreciation)})`, { neg: true }) : null,
+      schedLine('Depreciated Cost of Improvements', fmtCurrency(c.depreciatedCost)),
+      schedLine('Plus: Land Value', fmtCurrency(d.land.landValue)),
+      schedValueBar('Value by Cost Approach', fmtCurrency(c.valueByCost)),
+    ),
     d.cost.costNotes ? el('p', { class: 'notes' }, d.cost.costNotes) : null,
   );
 }
 
-function reconciliationSheet(d, comp) {
+function reconciliationSection(d, comp) {
   const includeCost = hasCostData(d);
   const includeIncome = hasIncomeData(d);
   const r = d.reconciliation;
@@ -723,10 +750,7 @@ function reconciliationSheet(d, comp) {
         ...(includeIncome ? [['Income', fmtCurrency(comp.income.valueByIncome), fmtPct(r.incomeWeight, 0)]] : []),
         ['Sales Comparison', fmtCurrency(comp.sales.valueBySales), fmtPct(r.salesWeight, 0)],
       ],
-    ),
-    el('div', { class: 'calc-strip' },
-      el('span', {}, `Total Weight: ${fmtPct(comp.reconciliation.totalWeight, 0)}`),
-      el('span', {}, `Weighted Average: ${fmtCurrency(comp.reconciliation.weightedValue)}`),
+      ['Total', fmtCurrency(comp.reconciliation.weightedValue), fmtPct(comp.reconciliation.totalWeight, 0)],
     ),
     el('div', { class: 'final-value' },
       el('div', { class: 'final-value-label' }, 'Final Reconciled Market Value'),
@@ -734,6 +758,18 @@ function reconciliationSheet(d, comp) {
     ),
     narrative ? el('p', { class: 'narrative' }, narrative) : null,
     r.rationale ? el('p', { class: 'notes' }, r.rationale) : null,
+  );
+}
+
+// One page: income (when used) + cost (when included) + reconciliation.
+// The sections stack in a flex column with a small gap so each section's
+// value bar is separated from the next section's heading (each section is its
+// own wrapper div, so the .sheet-h:not(:first-child) margin never applies).
+function approachesReconciliationSheet(d, comp) {
+  return el('div', { class: 'approach-stack' },
+    hasIncomeData(d) ? el('div', { 'data-anchor': 'income' }, incomeSection(d, comp)) : null,
+    hasCostData(d) ? el('div', { 'data-anchor': 'cost' }, costSection(d, comp)) : null,
+    el('div', { 'data-anchor': 'reconciliation' }, reconciliationSection(d, comp)),
   );
 }
 
@@ -1035,9 +1071,7 @@ export function renderReport() {
       { section: 'sales', content: salesSheet(d, comp) },
       ...compDetailSheets(d, comp).map((c) => ({ section: 'sales', content: c })),
       { section: 'subject', content: mapSheet(d, comp) },
-      ...(hasIncomeData(d) ? [{ section: 'income', content: incomeSheet(d, comp) }] : []),
-      ...(hasCostData(d) ? [{ section: 'cost', content: costSheet(d, comp) }] : []),
-      { section: 'reconciliation', content: reconciliationSheet(d, comp) },
+      { section: 'income cost reconciliation', content: approachesReconciliationSheet(d, comp) },
     ];
     const total = bodySheets.length + 1;
     root.replaceChildren(
@@ -1064,19 +1098,21 @@ export function renderReport() {
   // Each sheet is tagged with the form-tab section it belongs to, so the left
   // pane can scroll the preview to the matching page when a tab is selected.
   const bodySheets = [
-    { section: 'subject', content: subjectPropertySheet(d, comp) },
+    // The subject sheet is always exactly one page (small subject box + photos),
+    // so it gets a fixed height: the photos box (flex: 1) then fills the leftover
+    // vertical space and the photo grid (1fr rows) distributes within it, instead
+    // of the images rendering at full intrinsic size and pushing to extra pages.
+    { section: 'subject', content: subjectPropertySheet(d, comp), cls: 'sheet-fixed' },
     { section: 'sales', content: salesSheet(d, comp) },
     ...compDetailSheets(d, comp).map((c) => ({ section: 'sales', content: c })),
     { section: 'subject', content: mapSheet(d, comp) },
-    ...(hasIncomeData(d) ? [{ section: 'income', content: incomeSheet(d, comp) }] : []),
-    ...(hasCostData(d) ? [{ section: 'cost', content: costSheet(d, comp) }] : []),
-    { section: 'reconciliation', content: reconciliationSheet(d, comp) },
+    { section: 'income cost reconciliation', content: approachesReconciliationSheet(d, comp) },
   ];
   const total = bodySheets.length + 1;
   const cover = coverSheet(d, total);
   root.replaceChildren(
     el('div', { class: 'sheet-scale', 'data-section': 'cover' }, cover),
-    ...bodySheets.map((b, i) => el('div', { class: 'sheet-scale', 'data-section': b.section }, sheet(i + 2, total, b.content))),
+    ...bodySheets.map((b, i) => el('div', { class: 'sheet-scale', 'data-section': b.section }, sheet(i + 2, total, b.content, b.cls))),
   );
   const meta = document.querySelector('.staging-toolbar .st-meta');
   if (meta) meta.textContent = `${total} sheets · 8.5×11`;
@@ -1125,13 +1161,17 @@ export function fitSheets() {
   if (pct) pct.textContent = `${Math.round(s * 100)}%`;
 }
 
-// Scroll the preview pane to the first sheet tagged with the given form-tab
-// section (cover / subject / sales / income / cost / reconciliation). Used so
-// selecting a tab in the left pane jumps the preview to the matching page.
+// Scroll the preview pane to the given form-tab section (cover / subject /
+// sales / income / cost / reconciliation). Used so selecting a tab in the
+// left pane jumps the preview to the matching page. Income, cost, and
+// reconciliation share one page, so prefer an in-page data-anchor (scrolls to
+// that section of the page); fall back to the sheet-level data-section tag
+// (word match — the combined sheet is tagged "income cost reconciliation").
 export function scrollToSection(sectionId) {
   const root = document.getElementById('report-root');
   if (!root) return;
-  const target = root.querySelector(`.sheet-scale[data-section="${sectionId}"]`);
+  const target = root.querySelector(`[data-anchor="${sectionId}"]`)
+    || root.querySelector(`.sheet-scale[data-section~="${sectionId}"]`);
   if (!target) return;
   const top = target.getBoundingClientRect().top - root.getBoundingClientRect().top + root.scrollTop;
   root.scrollTo({ top, behavior: 'smooth' });

@@ -29,7 +29,7 @@ function makeData(overrides = {}) {
     },
     land: { acres: 1, landValue: 50000, siteAreaSqFt: 43560 },
     cost: { physicalDepreciationPct: 0, functionalDepreciation: 0, economicDepreciation: 0, includeInReport: false },
-    income: { pgiPerSf: 0, vacancyPct: 0, collectionLossPct: 0, operatingExpensePct: 0, capRate: 0 },
+    income: { rentType: 'NNN', pgiPerSf: 0, vcPct: 0, operatingExpensePct: 0, taxRate: 0, capRate: 0 },
     sales: { comparables: [] },
     reconciliation: { costWeight: 0, incomeWeight: 0, salesWeight: 100, finalValue: 0 },
     cover: { totalPosted: 0 },
@@ -123,18 +123,30 @@ test('computeCost sums improvements, applies depreciation, adds land', () => {
   assert.equal(r.valueByCost, 155000);          // 50000 land + 105000
 });
 
-test('computeIncome walks the income schedule to value', () => {
+test('computeIncome walks the income schedule to value (NNN: no taxes)', () => {
   const data = makeData({
-    income: { pgiPerSf: 1, vacancyPct: 5, collectionLossPct: 2, operatingExpensePct: 30, capRate: 5 },
+    income: { rentType: 'NNN', pgiPerSf: 1, vcPct: 5, operatingExpensePct: 30, taxRate: 1.1, capRate: 5 },
   });
   const r = computeIncome(data);
   assert.equal(r.totalPgi, 12000);              // 1 * 1000 * 12
-  assert.equal(r.vacancyLoss, 600);             // 5% of 12000
-  assert.equal(r.collectionLoss, 228);          // 2% of 11400
-  assert.equal(r.effectiveGrossIncome, 11172);
-  assert.equal(r.operatingExpenses, 3351.6);    // 30% of 11172
-  assert.equal(r.netOperatingIncome, 7820.4);
-  assert.equal(r.valueByIncome, 156408);        // 7820.4 / 0.05
+  assert.equal(r.vcLoss, 600);                  // 5% of 12000
+  assert.equal(r.effectiveGrossIncome, 11400);
+  assert.equal(r.operatingExpenses, 3420);      // 30% of 11400
+  assert.equal(r.propertyTaxes, 0);             // NNN tenants pay taxes
+  assert.equal(r.netOperatingIncome, 7980);
+  assert.equal(r.overallRate, 33.5);            // (600 + 3420) / 12000
+  assert.equal(r.valueByIncome, 159600);        // 7980 / 0.05
+});
+
+test('computeIncome deducts property taxes for MG / FSG rent types', () => {
+  const data = makeData({
+    income: { rentType: 'MG', pgiPerSf: 1, vcPct: 5, operatingExpensePct: 30, taxRate: 1, capRate: 5 },
+  });
+  const r = computeIncome(data);
+  assert.equal(r.propertyTaxes, 114);           // 1% of 11400 EGI
+  assert.equal(r.netOperatingIncome, 7866);     // 11400 - 3420 - 114
+  assert.equal(r.overallRate, 34.45);           // (600 + 3420 + 114) / 12000
+  assert.equal(r.valueByIncome, 157320);        // 7866 / 0.05
 });
 
 test('computeSales correlates adjusted $/SF to the subject (and counts comps)', () => {

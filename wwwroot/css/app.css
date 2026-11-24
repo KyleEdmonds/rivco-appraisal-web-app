@@ -1062,9 +1062,14 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
 .sched-row .s-label { font-size: 13px; color: #475569; }
 .sched-row .s-value { font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; color: #1e293b; }
 .sched-row .s-value.neg { color: #dc2626; }
+.sched-row.indent .s-label { padding-left: 16px; }
 .sched-row.strong { background: var(--navy); color: #fff; }
 .sched-row.strong .s-label { font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: #fff; }
 .sched-row.strong .s-value { color: #fff; }
+
+/* Combined approaches + reconciliation page: stack the sections with a small
+   gap so each section's value bar is separated from the next section's heading. */
+.approach-stack { display: flex; flex-direction: column; gap: 20px; }
 
 /* --- approach weight rows (reconcile tab) --- */
 .weight-row {
@@ -1159,6 +1164,8 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
   transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
 }
 .rent-seg button:hover { background: var(--ind-50); color: var(--ind-700); }
+.rent-seg button.active { background: var(--navy); color: #fff; font-weight: 700; }
+.rent-seg button.active:hover { background: var(--navy-light); }
 
 /* --- sales tab --- */
 .repo-panel { border-bottom: 1px solid var(--line); background: var(--bg-soft); padding: 8px; }
@@ -1400,6 +1407,12 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
   color: #0f172a;
   position: relative;
 }
+/* Fixed-height sheet (the subject page). A definite height lets the .cov-stack
+   (height:100%) and the photos box (flex:1) resolve, so the photo grid's 1fr
+   rows distribute within the leftover space and images crop to fit — keeping
+   the page to one sheet instead of growing to the images' intrinsic size. */
+.sheet.sheet-fixed { height: 1056px; overflow: hidden; }
+.sheet.sheet-fixed .sheet-body { display: flex; flex-direction: column; min-height: 0; }
 .sheet-masthead {
   display: flex;
   align-items: center;
@@ -1934,6 +1947,9 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
     page-break-after: always;
     break-after: page;
   }
+  /* The subject page is always one sheet: pin it to exactly 11in so the photos
+     fill the leftover space and never spill onto a second page. */
+  .sheet.sheet-fixed { height: 11in !important; }
   /* The body clips on screen (fixed 1056px sheet); in print let it grow so
      tall content isn't cut off at the bottom of the page. */
   .sheet-body { overflow: visible !important; }

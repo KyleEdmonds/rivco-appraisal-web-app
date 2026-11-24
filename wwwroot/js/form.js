@@ -29,7 +29,18 @@ const TYPE_OPTIONS = [
   'Industrial / Warehouse', 'Single-Family', 'Accessory', 'Vacant Land',
 ];
 const CONDITION_OPTIONS = ['New', 'Excellent', 'Good', 'Average', 'Fair', 'Poor'];
-const COMP_QUALITY = ['C1.0', 'C2.0', 'C2.5', 'C3.0', 'C4.0'];
+// BOE structural class prefix for the Quality field. The class reflects the
+// building's structural frame / fire resistance (not market prestige); the
+// rating (1.0–4.0) is the quality grade. The two are stored combined in the
+// single `quality` string, e.g. "C2.0" (Class C, grade 2.0).
+const QUALITY_CLASSES = [
+  ['A', 'Fireproofed structural steel'],
+  ['B', 'Reinforced concrete'],
+  ['C', 'Masonry / tilt-up concrete'],
+  ['D', 'Wood / light-gauge steel'],
+  ['S', 'Pre-engineered metal'],
+];
+const QUALITY_RATINGS = ['1.0', '1.5', '2.0', '2.5', '3.0', '3.5', '4.0'];
 const COMP_CONDITION = ['Above Average', 'Average', 'Below Average'];
 const ADJ_FIELDS = [
   ['adjBuildingSize', 'Building Size'],
@@ -460,12 +471,7 @@ function coverPhotoPanel() {
   };
 
   // Google Images button — opens a Google image search for the address + city.
-  const searchBtn = el('button', { class: 'btn tiny img-mode-btn', title: 'Search Google Images for this address' }, '🔍 Google Images');
-  searchBtn.onclick = () => {
-    const q = [titleCase(p.address), normalizeCity(p.city)].map((v) => (v ?? '').trim()).filter(Boolean).join(' ');
-    if (!q) { toast('Enter an address first', true); return; }
-    window.open(`https://www.google.com/search?tbm=isch&q=${encodeURIComponent(q)}`, '_blank', 'noopener');
-  };
+  const searchBtn = googleImagesBtn(() => p.address, () => p.city);
 
   // Upload / Paste button + hidden file input.
   const fileInput = el('input', { type: 'file', accept: 'image/*' });
@@ -562,6 +568,18 @@ function coverPhotoPanel() {
 // "Subject Photos" box. Uploads only (no GIS satellite — that belongs to the
 // cover). Supports multi-select upload and drag & drop; each photo can be
 // removed individually.
+// "🔍 Google Images" button: opens a Google image search for the address + city
+// (read live at click time). Shared by the cover, subject, and comp photo panels.
+function googleImagesBtn(getAddr, getCity) {
+  const btn = el('button', { class: 'btn tiny img-mode-btn', title: 'Search Google Images for this address' }, '🔍 Google Images');
+  btn.onclick = () => {
+    const q = [titleCase(getAddr()), normalizeCity(getCity())].map((v) => (v ?? '').trim()).filter(Boolean).join(' ');
+    if (!q) { toast('Enter an address first', true); return; }
+    window.open(`https://www.google.com/search?tbm=isch&q=${encodeURIComponent(q)}`, '_blank', 'noopener');
+  };
+  return btn;
+}
+
 function subjectPhotosPanel() {
   const d = state.data;
   const p = d.property;
@@ -712,6 +730,8 @@ function subjectPhotosPanel() {
     }
   };
 
+  const searchBtn = googleImagesBtn(() => p.address, () => p.city);
+
   wrap.ondragover = (e) => { e.preventDefault(); e.stopPropagation(); wrap.classList.add('drag'); };
   wrap.ondragenter = (e) => { e.preventDefault(); e.stopPropagation(); wrap.classList.add('drag'); };
   wrap.ondragleave = (e) => { e.preventDefault(); wrap.classList.remove('drag'); };
@@ -732,7 +752,7 @@ function subjectPhotosPanel() {
     }
   };
 
-  modeBtns.append(uploadBtn, pasteBtn, mapBtn);
+  modeBtns.append(uploadBtn, pasteBtn, mapBtn, searchBtn);
   wrap.append(
     el('div', { class: 'img-panel-head' }, el('span', { class: 'img-panel-title' }, 'Subject Photos'), modeBtns),
     grid,
@@ -778,7 +798,7 @@ function propertySummaryGroups() {
       dgCell('Leasable Area (SF)', denseNum('improvements.primary.nla')),
       dgCell('Year Built', denseNum('improvements.primary.yearBuilt', { group: false })),
       dgCell('Effective Age', el('input', { class: 'inp', readonly: true, 'data-calc': 'effAge', 'data-fmt': 'num', value: fmtVal(calcValue('effAge'), 'num') })),
-      dgCell('Quality', denseInput('improvements.primary.quality')),
+      ...subjectQualityCells(),
       dgCell('Condition', denseSelect('improvements.primary.condition', CONDITION_OPTIONS)),
     ]),
     psGroup('Land', [
@@ -1196,6 +1216,78 @@ function compSelectField(label, comp, key, options) {
   return wrap;
 }
 
+// --- Quality field (structural class + rating) --------------------------------
+// The Quality field is a single string combining a BOE structural class letter
+// (A/B/C/D/S) and a quality rating (1.0–4.0), e.g. "C2.0". Two selects edit the
+// two halves; each change re-reads the current value, updates one half, and
+// writes the combined string back.
+function parseQuality(q) {
+  const m = /^([A-Z])\s*([0-9]+(?:\.[0-9]+)?)?/.exec(String(q || '').trim());
+  return m ? { cls: m[1], rating: m[2] || '' } : { cls: '', rating: '' };
+}
+// Build the class + rating <select> pair bound to a quality string via get/set.
+function qualitySelects(get, set) {
+  const { cls, rating } = parseQuality(get());
+  const update = (part, value) => {
+    const cur = parseQuality(get());
+    if (part === 'cls') cur.cls = value; else cur.rating = value;
+    set((cur.cls || '') + (cur.rating || ''));
+  };
+  const clsSel = el('select', { class: 'inp' });
+  clsSel.append(el('option', { value: '' }, ''));
+  for (const [c, desc] of QUALITY_CLASSES) {
+    const opt = el('option', { value: c }, `${c} — ${desc}`);
+    if (cls === c) opt.selected = true;
+    clsSel.append(opt);
+  }
+  if (cls && !QUALITY_CLASSES.some(([c]) => c === cls)) {
+    const opt = el('option', { value: cls }, cls);
+    opt.selected = true;
+    clsSel.append(opt);
+  }
+  clsSel.addEventListener('change', () => update('cls', clsSel.value));
+
+  const ratSel = el('select', { class: 'inp' });
+  ratSel.append(el('option', { value: '' }, ''));
+  for (const r of QUALITY_RATINGS) {
+    const opt = el('option', { value: r }, r);
+    if (rating === r) opt.selected = true;
+    ratSel.append(opt);
+  }
+  if (rating && !QUALITY_RATINGS.includes(rating)) {
+    const opt = el('option', { value: rating }, rating);
+    opt.selected = true;
+    ratSel.append(opt);
+  }
+  ratSel.addEventListener('change', () => update('rating', ratSel.value));
+
+  return [clsSel, ratSel];
+}
+// Comp form: two labeled fields (Quality Class + Quality) for one comp.
+function compQualityFields(comp) {
+  const [clsSel, ratSel] = qualitySelects(
+    () => comp.quality,
+    (v) => compSet(comp, { quality: v }),
+  );
+  return [
+    el('div', { class: 'field' }, el('label', {}, 'Quality Class'), clsSel),
+    el('div', { class: 'field' }, el('label', {}, 'Quality'), ratSel),
+  ];
+}
+// Subject dense grid: two cells (Quality Class + Quality) bound to the parcel's
+// improvements.primary.quality (respects bindRoot for portfolio per-parcel views).
+function subjectQualityCells() {
+  const [parent, key] = resolvePath('improvements.primary.quality');
+  const [clsSel, ratSel] = qualitySelects(
+    () => parent[key],
+    (v) => { parent[key] = v; markDirty(); refreshComputed(); },
+  );
+  return [
+    dgCell('Quality Class', clsSel),
+    dgCell('Quality', ratSel),
+  ];
+}
+
 // Multi-photo panel for a comparable. Manages comp.photos (a list of
 // { source: "gis" } | { source: "upload", file }) keyed by the comp's own APN.
 // Supports the GIS satellite, uploading (multi-select), and drag & drop; each
@@ -1265,7 +1357,9 @@ function compPhotosPanel(comp) {
     for (const f of e.dataTransfer.files) uploadFile(f);
   };
 
-  modeBtns.append(gisBtn, uploadBtn);
+  const searchBtn = googleImagesBtn(() => comp.address, () => comp.city);
+
+  modeBtns.append(gisBtn, uploadBtn, searchBtn);
   wrap.append(
     el('div', { class: 'img-panel-head' }, el('span', { class: 'img-panel-title' }, 'Comparable Photos'), modeBtns),
     grid,
@@ -1303,7 +1397,7 @@ function compForm(comp, compIndex) {
     section('Characteristics', null, null,
       el('div', { class: 'field-grid c3' },
         compNumField('Age (yrs)', comp, 'age'),
-        compSelectField('Quality', comp, 'quality', COMP_QUALITY),
+        ...compQualityFields(comp),
         compSelectField('Condition', comp, 'condition', COMP_CONDITION),
         compNumField('Land (Acres)', comp, 'landArea'),
         compNumField('Bldg Area (SF)', comp, 'buildingArea'),
@@ -1439,31 +1533,35 @@ function incomeTab() {
   const RENT_TYPES = ['NNN', 'MG', 'FSG'];
   const seg = el('div', { class: 'rent-seg' },
     RENT_TYPES.map((rt) => el('button', {
-      class: i.rentType === rt ? 'active' : '',
+      class: (i.rentType || 'NNN') === rt ? 'active' : '',
       onclick: () => { i.rentType = rt; markDirty(); refreshComputed(); renderForm(); },
     }, rt)),
   );
   const rentField = el('div', { class: 'field' }, el('label', {}, 'Rent Type'), seg);
+  // Property taxes are landlord-paid only under modified-gross / full-service
+  // gross leases — the tax-rate input shows for those rent types only.
+  const grossLease = i.rentType === 'MG' || i.rentType === 'FSG';
 
   return [
     section('Income & Expenses', 'Annual figures', null,
       el('div', { class: 'field-grid c2' },
         rentField,
         numField('PGI ($/SF/mo)', 'income.pgiPerSf', { prefix: '$', step: 0.05 }),
-        numField('Vacancy', 'income.vacancyPct', { suffix: '%', step: 0.5 }),
-        numField('Collection Loss', 'income.collectionLossPct', { suffix: '%', step: 0.5 }),
+        numField('Vacancy & Collection', 'income.vcPct', { suffix: '%', step: 0.5 }),
         numField('Operating Expense Rate', 'income.operatingExpensePct', { suffix: '%', step: 0.5 }),
+        grossLease ? numField('Tax Rate', 'income.taxRate', { suffix: '%', step: 0.1 }) : null,
         numField('Capitalization Rate', 'income.capRate', { suffix: '%', step: 0.1 }),
       ),
     ),
     section('Income Approach Schedule', 'Live computation', null,
       el('div', { class: 'sched' },
         schedRow('Potential Gross Income', 'income.totalPgi'),
-        schedRow('Less: Vacancy', 'income.vacancyLoss', { neg: true, fmt: 'neg' }),
-        schedRow('Less: Collection Loss', 'income.collectionLoss', { neg: true, fmt: 'neg' }),
+        schedRow('Less: Vacancy & Collection', 'income.vcLoss', { neg: true, fmt: 'neg' }),
         schedRow('Effective Gross Income', 'income.effectiveGrossIncome'),
         schedRow('Less: Operating Expenses', 'income.operatingExpenses', { neg: true, fmt: 'neg' }),
+        grossLease ? schedRow('Less: Property Taxes', 'income.propertyTaxes', { neg: true, fmt: 'neg' }) : null,
         schedRow('Net Operating Income', 'income.netOperatingIncome'),
+        schedRow('Overall Rate', 'income.overallRate', { fmt: 'pct1' }),
         schedRow('Capitalization Rate', 'income.capRate', { fmt: 'pct1' }),
         schedRow('Value by Income Approach', 'income.valueByIncome', { strong: true }),
       ),

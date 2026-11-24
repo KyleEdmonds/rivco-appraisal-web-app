@@ -53,6 +53,8 @@ public class AppraisalData
                     Name = "Building 1",
                 },
             },
+            // Income defaults mirror the JS createEmptyParcel factory.
+            Income = new IncomeApproach { VcPct = 5, TaxRate = 1.1 },
             Cover = new CoverInfo { ValueCategories = CoverInfo.DefaultCategories() },
         };
         return data;

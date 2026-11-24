@@ -103,21 +103,28 @@ export function hasIncomeData(data) {
 }
 
 export function computeIncome(data) {
-  const { pgiPerSf, vacancyPct, collectionLossPct, operatingExpensePct, capRate } = data.income;
+  const { pgiPerSf, vcPct, operatingExpensePct, taxRate, capRate, rentType } = data.income;
   const gfa = data.improvements.primary.grossFloorArea ?? 0;
   const totalPgi = safe(pgiPerSf * gfa * 12);
-  const vacancyLoss = safe(totalPgi * (vacancyPct / 100));
-  const collectionLoss = safe((totalPgi - vacancyLoss) * (collectionLossPct / 100));
-  const effectiveGrossIncome = safe(totalPgi - vacancyLoss - collectionLoss);
-  const operatingExpenses = safe(effectiveGrossIncome * (operatingExpensePct / 100));
-  const netOperatingIncome = safe(effectiveGrossIncome - operatingExpenses);
+  // Vacancy & collection is a single deduction, applied to PGI.
+  const vcLoss = safe(totalPgi * (safe(vcPct) / 100));
+  const effectiveGrossIncome = safe(totalPgi - vcLoss);
+  const operatingExpenses = safe(effectiveGrossIncome * (safe(operatingExpensePct) / 100));
+  // Property taxes are landlord-paid only under modified-gross / full-service
+  // gross leases; NNN tenants pay them, so they're excluded there.
+  const grossLease = rentType === 'MG' || rentType === 'FSG';
+  const propertyTaxes = grossLease ? safe(effectiveGrossIncome * (safe(taxRate) / 100)) : 0;
+  const netOperatingIncome = safe(effectiveGrossIncome - operatingExpenses - propertyTaxes);
+  // Overall rate: total deductions expressed as a % of PGI.
+  const overallRate = totalPgi > 0 ? safe(((vcLoss + operatingExpenses + propertyTaxes) / totalPgi) * 100) : 0;
   const valueByIncome = capRate > 0 ? safe(netOperatingIncome / (capRate / 100)) : 0;
   return {
     totalPgi: round2(totalPgi),
-    vacancyLoss: round2(vacancyLoss),
-    collectionLoss: round2(collectionLoss),
+    vcLoss: round2(vcLoss),
     effectiveGrossIncome: round2(effectiveGrossIncome),
     operatingExpenses: round2(operatingExpenses),
+    propertyTaxes: round2(propertyTaxes),
+    overallRate: round2(overallRate),
     netOperatingIncome: round2(netOperatingIncome),
     valueByIncome: round2(valueByIncome),
   };
@@ -442,8 +449,8 @@ export function createEmptyParcel(apn) {
       economicDepreciation: 0, costNotes: '', includeInReport: false,
     },
     income: {
-      rentType: 'NNN', pgiPerSf: 0, vacancyPct: 5, collectionLossPct: 5,
-      operatingExpensePct: 5, capRate: 6, incomeNotes: '',
+      rentType: 'NNN', pgiPerSf: 1, vcPct: 5,
+      operatingExpensePct: 5, taxRate: 1.1, capRate: 6, incomeNotes: '',
     },
     sales: { remarks: '', comparables: [] },
     reconciliation: {
@@ -478,6 +485,11 @@ export function normalizeParcel(parcel) {
   const base = createEmptyParcel('');
   if (!parcel || typeof parcel !== 'object') return base;
   const p = parcel;
+  // Income: spread-merge, then migrate the legacy split vacancy/collection
+  // fields into the single V&C rate and fill the tax-rate default.
+  const income = { ...base.income, ...(p.income ?? {}) };
+  if (income.vcPct == null) income.vcPct = safe(income.vacancyPct) + safe(income.collectionLossPct) || base.income.vcPct;
+  if (income.taxRate == null) income.taxRate = base.income.taxRate;
   return {
     property: { ...base.property, ...(p.property ?? {}) },
     land: { ...base.land, ...(p.land ?? {}) },
@@ -486,7 +498,7 @@ export function normalizeParcel(parcel) {
       outbuildings: Array.isArray(p.improvements?.outbuildings) ? p.improvements.outbuildings : base.improvements.outbuildings,
     },
     cost: { ...base.cost, ...(p.cost ?? {}) },
-    income: { ...base.income, ...(p.income ?? {}) },
+    income,
     sales: {
       ...base.sales, ...(p.sales ?? {}),
       comparables: Array.isArray(p.sales?.comparables) ? p.sales.comparables : base.sales.comparables,
