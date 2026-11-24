@@ -210,32 +210,51 @@ async function drawStreetLabels(ctx, xmin, ymin, xmax, ymax, W, H) {
 }
 
 // Draw a readable APN label with a semi-transparent background box, clamped so
-// it stays inside the image.
+// it stays inside the image. Mirrors the interactive map's .apn-label-box CSS
+// (app.css): monospace bold text, 2px/7px padding, 4px corner radius,
+// semi-transparent white fill, dark text, soft shadow.
 function drawApnLabel(ctx, apn, px, py, W, H, fontSize) {
   ctx.save();
-  ctx.font = `bold ${fontSize}px Arial`;
-  ctx.textBaseline = 'top';
+  ctx.font = `bold ${fontSize}px ui-monospace, 'Cascadia Code', 'Consolas', 'Menlo', monospace`;
   const tw = ctx.measureText(apn).width;
-  const th = fontSize; // approximate cap height
-  const pad = 4;
-  const boxW = tw + pad * 2, boxH = th + pad * 2;
-  let boxX = px - tw / 2 - pad, boxY = py - th / 2 - pad;
+  const th = fontSize; // em-box height
+  // Horizontal padding matches the CSS `padding: 2px 7px`. Vertical padding is
+  // larger than the CSS 2px because the CSS pill's height comes from the text
+  // line-height PLUS padding, whereas the canvas box is only fontSize tall —
+  // without the extra padY the pill renders flatter/shorter than the live map.
+  const padX = 7, padY = 9;
+  const boxW = tw + padX * 2, boxH = th + padY * 2;
+  const r = 4; // matches the CSS `border-radius: 4px`
+  let boxX = px - boxW / 2, boxY = py - boxH / 2;
   if (boxX < 2) boxX = 2;
   if (boxY < 2) boxY = 2;
   if (boxX + boxW > W - 2) boxX = W - 2 - boxW;
   if (boxY + boxH > H - 2) boxY = H - 2 - boxH;
-  // Match the PIN page's APN label (.apn-label-box): a semi-transparent white
-  // box with dark text and a soft shadow, no border.
+  // Match the CSS `box-shadow: 0 1px 3px rgba(0,0,0,0.25)`, scaled to the
+  // (larger) canvas font so it reads at the same strength as the live map's
+  // label once the 1200px composite is displayed at ~half width.
   ctx.shadowColor = 'rgba(0,0,0,0.25)';
-  ctx.shadowBlur = 3;
-  ctx.shadowOffsetY = 1;
+  ctx.shadowBlur = fontSize * 0.2;    // ≈ 5px at 24px font
+  ctx.shadowOffsetY = fontSize * 0.08; // ≈ 2px at 24px font
   ctx.fillStyle = 'rgba(255,255,255,0.5)';
-  ctx.fillRect(boxX, boxY, boxW, boxH);
+  if (typeof ctx.roundRect === 'function') {
+    ctx.beginPath();
+    ctx.roundRect(boxX, boxY, boxW, boxH, r);
+    ctx.fill();
+  } else {
+    ctx.fillRect(boxX, boxY, boxW, boxH);
+  }
   ctx.shadowColor = 'transparent';
   ctx.shadowBlur = 0;
   ctx.shadowOffsetY = 0;
   ctx.fillStyle = '#0f172a';
-  ctx.fillText(apn, boxX + pad, boxY + pad);
+  // Center the text horizontally and vertically within the pill. Canvas
+  // `middle` aligns to the x-height midpoint, which sits a few px ABOVE the
+  // visual center of digits (no descenders) — so nudge down ~0.06em to make it
+  // look optically centered.
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(apn, boxX + boxW / 2, boxY + boxH / 2 + fontSize * 0.06);
   ctx.restore();
 }
 
@@ -350,11 +369,15 @@ export async function compositeRings(ringsByApn, { padding = 0.4, baseWidth = 12
       ctx.lineJoin = 'round';
       ctx.stroke();
     }
-  // APN labels at each parcel centroid. Font scales with the frame for a
-  // clustered portfolio so it stays proportional to the (now larger) parcels.
-  const labelFont = ringsByApn.length > 1 ? W * 0.011 : 15;
+  // APN labels at each parcel's visual center. Font scales with the frame for
+  // a clustered portfolio so it stays proportional to the (now larger)
+  // parcels; a single parcel uses 24px so it reads at the interactive map's
+  // apparent size once the 1200px composite is displayed at ~half width.
+  const labelFont = ringsByApn.length > 1 ? W * 0.011 : 24;
   for (const { apn, rings } of ringsByApn) {
-    const c = centroid(rings);
+    // Same anchor as the interactive map: pole of inaccessibility (visual
+    // center), falling back to the centroid for degenerate geometry.
+    const c = poleOfInaccessibility(rings) || centroid(rings);
     if (!c) continue;
     const [px, py] = Pt(c);
     // Format the APN with dashes (107110015 -> 107-110-015) to match the
