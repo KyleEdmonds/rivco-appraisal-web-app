@@ -546,6 +546,39 @@ app.MapDelete("/api/parcel-photos/{apn}/{name}", (string apn, string name) =>
 });
 
 // ---------------------------------------------------------------------------
+// Google Static Maps proxy — keeps the API key server-side. The browser used
+// to call maps.googleapis.com directly with the key embedded in form.js,
+// which exposed it to every page visitor. Now the browser calls
+// /api/staticmap with the same parameters; this endpoint appends the key and
+// streams the image back. Key resolution order: GOOGLE_MAPS_API_KEY env var,
+// then GoogleMaps:ApiKey in appsettings.json. Query parameters are whitelisted
+// so the endpoint can't be abused as an open proxy to arbitrary Google URLs.
+// ---------------------------------------------------------------------------
+var googleMapsKey = Environment.GetEnvironmentVariable("GOOGLE_MAPS_API_KEY")
+    ?? app.Configuration["GoogleMaps:ApiKey"]
+    ?? "";
+var staticMapHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
+var staticMapAllowedParams = new[] { "center", "zoom", "size", "scale", "maptype", "markers", "format" };
+
+app.MapGet("/api/staticmap", async (HttpContext ctx) =>
+{
+    if (googleMapsKey.Length == 0)
+        return Results.Json(
+            new { error = "Google Maps API key not configured — set the GOOGLE_MAPS_API_KEY environment variable or GoogleMaps:ApiKey in appsettings.json" },
+            statusCode: 503);
+    var center = ctx.Request.Query["center"].ToString();
+    if (center.Length == 0) return Results.BadRequest(new { error = "center is required" });
+    var parts = new List<string>();
+    foreach (var name in staticMapAllowedParams)
+        if (ctx.Request.Query.TryGetValue(name, out var v))
+            parts.Add($"{name}={Uri.EscapeDataString(v.ToString())}");
+    parts.Add($"key={Uri.EscapeDataString(googleMapsKey)}");
+    var url = "https://maps.googleapis.com/maps/api/staticmap?" + string.Join("&", parts);
+    var bytes = await staticMapHttp.GetByteArrayAsync(url);
+    return Results.File(new MemoryStream(bytes), "image/png");
+});
+
+// ---------------------------------------------------------------------------
 // Rule 2 batch evaluation (county transfer file -> screened buckets +
 // auto-enrolled transfer comps). See Rule2.cs.
 // ---------------------------------------------------------------------------

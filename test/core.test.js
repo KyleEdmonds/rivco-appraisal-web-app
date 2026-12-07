@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import {
   computeAppraisal, computeSales, computeCost, computeIncome, computeReconciliation,
   rankCompsBySimilarity, scoreComp,
-  fmtCurrency, fmtNumber, fmtPct, fmtAcres, fmtAcresNum, fmtCurrencyRounded,
+  fmtCurrency, fmtNumber, fmtPct, fmtAcresNum, fmtCurrencyRounded,
   roundTo1000, roundTo5000, titleCase, normalizeCity, fmtDate, fmtDateMDY, todayISO,
   hasCostData, hasIncomeData,
 } from '../wwwroot/js/core.js';
@@ -67,8 +67,7 @@ test('fmtPct appends % with configurable precision', () => {
   assert.equal(fmtPct(0), '0.0%');
 });
 
-test('fmtAcres / fmtAcresNum render acreage', () => {
-  assert.equal(fmtAcres(1.5), '1.5000 ac');
+test('fmtAcresNum renders acreage', () => {
   assert.equal(fmtAcresNum(1.5), '1.5');
   assert.equal(fmtAcresNum(1234.5678), '1,234.568');
 });

@@ -30,10 +30,25 @@ output/*
 input/spatialest/
 input/*.csv
 input/master_parcel_list_no_geo.json
+input/master_parcel_list.json
 
 # Dev tooling
 codeserver_launch.bat
 
 # Node tooling (ESLint + tests)
 node_modules/
+
+# Secrets — the Google Maps key lives here (or in the GOOGLE_MAPS_API_KEY env
+# var); never commit it. See the /api/staticmap notes in APP_BLUEPRINT.md.
+appsettings.json
+
+# OS / scratch junk at the repo root
+*.lnk
+comp1.txt
+comp2.txt
+packet.txt
+extract_pdf.cjs
+
+# Large source documents used for manual testing (not repo fixtures)
+test/*.pdf
 

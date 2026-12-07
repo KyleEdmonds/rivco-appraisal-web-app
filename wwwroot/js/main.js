@@ -1288,6 +1288,7 @@ async function flushPendingPhotos(data) {
   for (const ph of Array.isArray(p.subjectPhotos) ? p.subjectPhotos : []) consider(p.apn, ph);
   for (const comp of Array.isArray(data.sales?.comparables) ? data.sales.comparables : [])
     for (const ph of Array.isArray(comp.photos) ? comp.photos : []) consider(comp.parcel, ph);
+  const failed = [];
   for (const { apn, photo } of pending) {
     try {
       const blob = await (await fetch(photo.dataUrl)).blob();
@@ -1301,8 +1302,17 @@ async function flushPendingPhotos(data) {
         delete photo.dataUrl;
       } else throw new Error();
     } catch {
-      toast(`Could not save a photo to the parcel page for ${apn}`, true);
+      failed.push(apn);
     }
+  }
+  // Abort on any failure: archiving with base64 dataUrls still embedded would
+  // bloat the DB row, and those photos would never reach the parcel page. The
+  // WIP keeps its pending photos, so the user can fix the uploads and retry.
+  if (failed.length) {
+    const apns = [...new Set(failed)];
+    throw new Error(
+      `${failed.length} photo${failed.length > 1 ? 's' : ''} could not be saved to the parcel page` +
+      ` (${apns.join(', ')}) — finalize aborted so nothing is lost; retry once the uploads succeed`);
   }
 }
 
@@ -1955,8 +1965,8 @@ function showAppraisal() {
 // --- multi-parcel strip (which parcel within the active appraisal) ------------
 // Sits below the workspace tab strip. "Combined Portfolio Summary" appears only
 // when there are multiple parcels; each parcel gets a tab (with a remove ×).
-// The active tab is the portfolio summary (viewMode==='portfolio') or the
-// active parcel index.
+// The strip only renders for single-parcel appraisals (multi-parcel returns
+// above); the active parcel index gets the highlight.
 function renderParcelStrip() {
   const root = document.getElementById('parcel-strip');
   if (!root) return;
@@ -1970,7 +1980,7 @@ function renderParcelStrip() {
     const label = i === 0 ? 'Main Subject' : 'Associated';
     const apn = p.property?.apn || '—';
     nodes.push(el('div', {
-      class: `parcel-tab ${state.viewMode === 'parcel' && i === activeIdx ? 'active' : ''}`,
+      class: `parcel-tab ${i === activeIdx ? 'active' : ''}`,
       title: `${label} · APN ${apn}`,
     },
       el('button', {
@@ -2032,8 +2042,10 @@ window.addEventListener('appraisal:changed', refreshTopBar);
 window.addEventListener('portfolio:changed', () => { renderParcelStrip(); refreshTopBar(); });
 // Keep the active workspace tab's label + dirty marker in sync.
 window.addEventListener('appraisal:changed', updateTabStrip);
-// Debounced autosave of the working appraisal (WIP) on every form edit.
-window.addEventListener('appraisal:changed', scheduleAutosave);
+// Debounced autosave of the local working copy (IndexedDB) on every form
+// edit. Wrapped so the Event object isn't passed as scheduleAutosave's
+// `force` flag — an Event is truthy and would silently bypass the dirty check.
+window.addEventListener('appraisal:changed', () => scheduleAutosave());
 
 // Close the work-queue Columns menu when clicking anywhere outside it (bound once).
 document.addEventListener('click', () => {

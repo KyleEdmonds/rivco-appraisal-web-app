@@ -1180,6 +1180,39 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
 .repo-filter select { width: 100%; height: 30px; border: 1px solid var(--input-border); border-radius: 0; padding: 0 8px; font-size: 12px; outline: none; background: var(--input-bg); transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease); }
 .repo-filter select:hover { border-color: var(--hover-border); }
 .repo-filter select:focus { border-color: var(--accent); box-shadow: var(--focus-ring); }
+/* Custom filter dropdown (City/Type): a native <select> popup is OS-rendered
+   and gets cut off at the screen edge for long lists, so these are bounded
+   in-page panels — internal scroll, and they flip above the button when
+   there's no room below. */
+.repo-select { position: relative; min-width: 0; }
+.repo-select-btn {
+  width: 100%; height: 30px; border: 1px solid var(--input-border); border-radius: 0;
+  padding: 0 16px 0 8px; font-size: 12px; color: var(--text); background: var(--input-bg);
+  display: flex; align-items: center; cursor: pointer;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+}
+.repo-select-btn::after { content: '▾'; margin-left: auto; padding-left: 6px; font-size: 9px; color: var(--muted); }
+.repo-select-btn:hover { border-color: var(--hover-border); }
+.repo-select.open .repo-select-btn { border-color: var(--accent); box-shadow: var(--focus-ring); }
+.repo-select-panel {
+  position: absolute; top: 100%; left: 0; margin-top: 2px; z-index: 50;
+  min-width: 100%; width: max-content; max-width: 280px;
+  max-height: 240px; overflow-y: auto;
+  border: 1px solid var(--border-soft); background: #fff;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.15);
+  padding: 4px;
+}
+.repo-select-panel:focus { outline: none; }
+.repo-select-panel.up { top: auto; bottom: 100%; margin-top: 0; margin-bottom: 2px; }
+.repo-select-opt {
+  display: block; width: 100%; padding: 6px 8px;
+  font-size: 12px; text-align: left; color: var(--text);
+  background: none; border: 0; cursor: pointer;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.repo-select-opt:hover, .repo-select-opt.hi { background: var(--bg); }
+.repo-select-opt.sel { font-weight: 600; color: var(--navy-dark); background: var(--gold-soft); }
 /* Action buttons row (below the filters). */
 .repo-actions { display: flex; gap: 8px; margin-bottom: 8px; }
 .repo-results { max-height: 260px; overflow: auto; border: 1px solid var(--line); border-radius: 0; background: #fff; }
@@ -1205,10 +1238,6 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
 .repo-results th .sort-ind { opacity: 0.5; margin-left: 3px; }
 .repo-results th.sorted .sort-ind { opacity: 1; }
 .repo-results td { padding: 4px 6px; border-bottom: 1px solid #e2e8f0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* Address column: street on top, city as a subtle second line (both truncate). */
-.repo-results td.addr { padding: 4px 8px; }
-.repo-results td.addr .addr-main { font-weight: 600; color: #0f172a; overflow: hidden; text-overflow: ellipsis; }
-.repo-results td.addr .addr-sub { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
 .repo-results tr:hover td { background: var(--bg); }
 .repo-results tr.selected td { background: var(--gold-soft); font-weight: 600; }
 .repo-results .num { text-align: right; font-variant-numeric: tabular-nums; }
@@ -2655,7 +2684,8 @@ tr.tq-done td { color: #94a3b8; }
 .btn, .tab, .tabs-box, .case-seg, .case-btn, .cover-setup, .cs-apn-chip,
 .cs-apn-chip-change, .cs-apn-chip-view, .cs-complete, .cs-date, .cb-date,
 .apn-box, .tb-d-input, .inp, .numwrap, .chip, .sched, .w-input,
-.final-field, .cost-toggle, .rent-seg, .repo-filter input, .repo-results,
+.final-field, .cost-toggle, .rent-seg, .repo-filter input, .repo-select-btn,
+.repo-select-panel, .repo-select-opt, .repo-results,
 .repo-panel, .landing-search-input, .landing-date, .landing-recent-list,
 .landing-card, .landing-recent-empty, .landing-results-empty, .wip-menu,
 .wip-item, .sugg, .sugg .s-src, .arch-field, .pin-scroll, .pin-map,

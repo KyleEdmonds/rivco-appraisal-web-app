@@ -8,11 +8,10 @@
 // no server-side external HTTP calls remain.
 //
 // The projection, extent math, and drawing parameters mirror the former C#
-// implementation (MercX/MercY, MapExtent, Centroid, DrawApnLabel,
-// DrawStreetLabelsAsync) so the composited image is pixel-for-pixel the same.
+// implementation (MercX/MercY, MapExtent, Centroid, DrawApnLabel) so the
+// composited image is pixel-for-pixel the same.
 
 const MERC_K = 20037508.342789244; // Web Mercator (EPSG:102100) half-world
-const STREET_LABEL_SCALE = 0.5;   // overlay fetched at 0.5× then scaled UP
 const ASPECT = 16 / 9;
 
 // --- projection -------------------------------------------------------------
@@ -189,24 +188,6 @@ function loadImage(url) {
     img.onerror = () => reject(new Error('image load failed'));
     img.src = url;
   });
-}
-
-// Composite a transparent road-label overlay (ArcGIS World Transportation)
-// over the imagery so street names are visible. Best-effort: any failure is
-// swallowed so the map still renders without labels. Fetched at
-// STREET_LABEL_SCALE × the base size and drawn at full size, which scales the
-// street text UP so it reads larger on screen while the base stays sharp.
-async function drawStreetLabels(ctx, xmin, ymin, xmax, ymax, W, H) {
-  try {
-    const ow = Math.max(1, Math.round(W * STREET_LABEL_SCALE));
-    const oh = Math.max(1, Math.round(H * STREET_LABEL_SCALE));
-    const url =
-      'https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/export' +
-      `?bbox=${xmin},${ymin},${xmax},${ymax}&bboxSR=102100&imageSR=102100` +
-      `&size=${ow},${oh}&format=png32&transparent=true&f=image`;
-    const overlay = await loadImage(url);
-    ctx.drawImage(overlay, 0, 0, W, H);
-  } catch { /* street labels are best-effort; never block the map */ }
 }
 
 // Draw a readable APN label with a semi-transparent background box, clamped so

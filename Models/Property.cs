@@ -77,6 +77,14 @@ public class PropertyInfo
     [JsonPropertyName("caseType")]
     public string CaseType { get; set; } = "transfer";
 
+    /// <summary>Appeal: the tax year under appeal (e.g. "2024-2025").</summary>
+    [JsonPropertyName("taxYear")]
+    public string TaxYear { get; set; } = "";
+
+    /// <summary>Stipulation: date of the stipulation agreement.</summary>
+    [JsonPropertyName("stipulationDate")]
+    public string StipulationDate { get; set; } = "";
+
     /// <summary>Legacy single photo ref (kept for migration); superseded by <see cref="SubjectPhotos"/>.</summary>
     [JsonPropertyName("subjectImage")]
     public PhotoRef? SubjectImage { get; set; }

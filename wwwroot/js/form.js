@@ -8,7 +8,7 @@ import {
   getLocalComps, clearLocalComps, importLocalComps, scheduleAutosave,
   resolveCoverPhotoUrl, resolvePhotoUrl, resolveCompPhotoUrl, photoImg, rankCompsBySimilarity,
   isPortfolio, selectParcel, addParcel, removeParcel, computePortfolioAggregate,
-  setCustomMapView, clearCustomMapView,
+  setCustomMapView, clearCustomMapView, effectiveAge,
 } from './core.js';
 import { renderReport, scrollToSection } from './report.js';
 import { interactiveParcelMap } from './mapimg.js';
@@ -21,7 +21,9 @@ const TABS = [
   { id: 'reconciliation', label: 'Reconcile' },
   { id: 'cost', label: 'Cost' },
 ];
-let activeTab = 'cover';
+// Form section tab. (core.js exports an unrelated activeTab() for the
+// workspace tabs — hence the distinct name.)
+let formTab = 'cover';
 let activeCompIdx = 0;
 
 const TYPE_OPTIONS = [
@@ -88,12 +90,7 @@ function fmtVal(v, fmt) {
 }
 
 function calcValue(path) {
-  if (path === 'effAge') {
-    const d = state.data;
-    const yb = d.improvements.primary.yearBuilt;
-    const ed = d.property.effectiveDate;
-    return yb && ed ? parseInt(String(ed).slice(0, 4), 10) - yb : 0;
-  }
+  if (path === 'effAge') return effectiveAge(state.data);
   if (path === 'finalValue') {
     const c = computeAppraisal(state.data);
     return state.data.reconciliation.finalValue || c.reconciliation.weightedValue;
@@ -130,7 +127,7 @@ function refreshComputed() {
   // parcel index so it tracks that parcel's year built / effective date.
   document.querySelectorAll('[data-parcel-effage]').forEach((n) => {
     const parcel = state.portfolio.parcels[Number(n.dataset.parcelEffage)];
-    if (parcel) n.value = fmtNumber(parcelEffAge(parcel));
+    if (parcel) n.value = fmtNumber(effectiveAge(parcel));
   });
   updateCoverComplete();
   updateTabStatus();
@@ -343,9 +340,6 @@ function denseSelect(path, options) {
 // (not base64) in state.data.property.subjectImage.
 let imagePasteBound = false;
 
-// Google Static Maps API key (for the Subject Photos "Map" button).
-const GOOGLE_MAPS_KEY = 'AIzaSyDVg3H1uUcUbkitQl7_3AQwRpzAft5k358';
-
 // Read an image file into a base64 data URL and hand back a "pending" photo
 // reference. Pending photos live in the appraisal data (NOT the parcel page)
 // while the report is being worked on — they're uploaded to the parcel page
@@ -361,6 +355,42 @@ function readPendingPhoto(f, onDone, source = 'upload') {
   };
   reader.onerror = () => toast('Upload failed', true);
   reader.readAsDataURL(f);
+}
+
+// Shared drag & drop binding for the photo panels. Files dragged from the OS
+// file manager arrive in dataTransfer.files; images dragged from a browser
+// tab / another app arrive only in dataTransfer.items (via getAsFile). A
+// depth counter keeps the highlight solid while the cursor moves over child
+// elements (dragleave fires on every child boundary).
+function bindPhotoDrop(wrap, onFiles) {
+  let depth = 0;
+  wrap.addEventListener('dragenter', (e) => {
+    e.preventDefault();
+    depth += 1;
+    wrap.classList.add('drag');
+  });
+  wrap.addEventListener('dragover', (e) => { e.preventDefault(); });
+  wrap.addEventListener('dragleave', (e) => {
+    e.preventDefault();
+    depth = Math.max(0, depth - 1);
+    if (depth === 0) wrap.classList.remove('drag');
+  });
+  wrap.addEventListener('drop', (e) => {
+    e.preventDefault();
+    depth = 0;
+    wrap.classList.remove('drag');
+    const seen = new Set();
+    const files = [];
+    for (const f of e.dataTransfer.files || []) {
+      if (!seen.has(f)) { seen.add(f); files.push(f); }
+    }
+    for (const it of e.dataTransfer.items || []) {
+      if (it.kind !== 'file') continue;
+      const f = it.getAsFile();
+      if (f && !seen.has(f)) { seen.add(f); files.push(f); }
+    }
+    if (files.length > 0) onFiles(files);
+  });
 }
 
 // Add a pasted image to the current parcel's Subject Photos list.
@@ -512,13 +542,8 @@ function coverPhotoPanel() {
     toast('Report map set to current view');
   };
 
-  // Drag & drop onto the panel.
-  wrap.ondragover = (e) => { e.preventDefault(); wrap.classList.add('drag'); };
-  wrap.ondragleave = () => wrap.classList.remove('drag');
-  wrap.ondrop = (e) => {
-    e.preventDefault(); wrap.classList.remove('drag');
-    for (const f of e.dataTransfer.files) uploadFile(f);
-  };
+  // Drag & drop onto the panel (OS files + images dragged from a browser tab).
+  bindPhotoDrop(wrap, (files) => { for (const f of files) uploadFile(f); });
 
   // Paste handler (module-level, bound once). Reads the current APN at paste
   // time so it stays correct across re-renders. Routes to the Subject Photos
@@ -535,7 +560,7 @@ function coverPhotoPanel() {
           const f = it.getAsFile();
           const curApn = String(state.data.property.apn || '').trim();
           if (f && curApn) {
-            if (activeTab === 'subject') {
+            if (formTab === 'subject') {
               pasteImageToSubjectPhotos(f);
             } else {
               readPendingPhoto(f, (photo) => {
@@ -708,18 +733,21 @@ function subjectPhotosPanel() {
     // A red pin at the geocoded address (same location as the center). The
     // '|' option separators are URL-encoded by encodeURIComponent.
     const marker = `size:mid|color:0xFF0000|${center}`;
-    const url = 'https://maps.googleapis.com/maps/api/staticmap'
+    // The Google Static Maps key lives server-side: the browser calls the
+    // /api/staticmap proxy (Program.cs), which appends the key and streams
+    // the image back. The key is never exposed to page visitors.
+    const url = '/api/staticmap'
       + `?center=${encodeURIComponent(center)}`
       + '&zoom=14&size=560x400&scale=2&maptype=hybrid'
-      + `&markers=${encodeURIComponent(marker)}`
-      + `&key=${GOOGLE_MAPS_KEY}`;
+      + `&markers=${encodeURIComponent(marker)}`;
     mapBtn.disabled = true;
     try {
-      // no-referrer: the API key has HTTP referrer restrictions that don't
-      // include 127.0.0.1, so a Referer header makes Google return 403.
-      // (Excel's URLDownloadToFile works because it sends no referrer.)
-      const r = await fetch(url, { referrerPolicy: 'no-referrer' });
-      if (!r.ok) throw new Error(`Google Maps error ${r.status}`);
+      const r = await fetch(url);
+      if (!r.ok) {
+        let msg = `status ${r.status}`;
+        try { const j = await r.json(); if (j && j.error) msg = j.error; } catch { /* not JSON */ }
+        throw new Error(msg);
+      }
       const blob = await r.blob();
       if (!blob.type.startsWith('image/')) throw new Error('response was not an image');
       readPendingPhoto(new File([blob], `map-${Date.now()}.png`, { type: blob.type }), (photo) => addPhoto(photo), 'map');
@@ -732,25 +760,8 @@ function subjectPhotosPanel() {
 
   const searchBtn = googleImagesBtn(() => p.address, () => p.city);
 
-  wrap.ondragover = (e) => { e.preventDefault(); e.stopPropagation(); wrap.classList.add('drag'); };
-  wrap.ondragenter = (e) => { e.preventDefault(); e.stopPropagation(); wrap.classList.add('drag'); };
-  wrap.ondragleave = (e) => { e.preventDefault(); wrap.classList.remove('drag'); };
-  wrap.ondrop = (e) => {
-    e.preventDefault(); e.stopPropagation(); wrap.classList.remove('drag');
-    // Files dragged from the OS file manager arrive in dataTransfer.files;
-    // images dragged from a browser tab / another app arrive only in
-    // dataTransfer.items (as File objects via getAsFile).
-    const files = Array.from(e.dataTransfer.files || []);
-    if (files.length > 0) {
-      for (const f of files) uploadFile(f);
-      return;
-    }
-    for (const it of e.dataTransfer.items || []) {
-      if (it.kind !== 'file') continue;
-      const f = it.getAsFile();
-      if (f && f.type.startsWith('image/')) uploadFile(f);
-    }
-  };
+  // Drag & drop onto the panel (OS files + images dragged from a browser tab).
+  bindPhotoDrop(wrap, (files) => { for (const f of files) uploadFile(f); });
 
   modeBtns.append(uploadBtn, pasteBtn, mapBtn, searchBtn);
   wrap.append(
@@ -774,13 +785,6 @@ function psGroup(title, fields, extra) {
     el('div', { class: 'ps-group-grid' }, ...fields),
     extra || null,
   );
-}
-
-// Effective age for a given parcel (year built vs. effective date).
-function parcelEffAge(parcel) {
-  const yb = parcel?.improvements?.primary?.yearBuilt;
-  const ed = parcel?.property?.effectiveDate;
-  return yb && ed ? parseInt(String(ed).slice(0, 4), 10) - yb : 0;
 }
 
 // Property Summary for one parcel (Property / Building / Land groups). Used by
@@ -826,7 +830,7 @@ function portfolioSubjectTab() {
     if (effCell) {
       effCell.removeAttribute('data-calc');
       effCell.setAttribute('data-parcel-effage', String(i));
-      effCell.value = fmtNumber(parcelEffAge(parcel));
+      effCell.value = fmtNumber(effectiveAge(parcel));
     }
     return section(title, addr, null, ...groups);
   });
@@ -946,6 +950,111 @@ async function loadRepo() {
     ...local.map((r) => ({ ...r, origin: 'local' })),
   ];
   renderRepoResults();
+  refreshRepoFilterOptions();
+}
+
+// Filter dropdown options are derived from the loaded records. loadRepo()
+// resolves asynchronously after the form has already rendered, so
+// refreshRepoFilterOptions() rebuilds the dropdowns once the records arrive.
+function repoCityOptions() {
+  // normalizeCity() cleans raw county values ("CORONA NORCO USD", "PERRIS 2017",
+  // "CATHEDRAL CITY 2016") into proper-case city names ("Corona", "Perris",
+  // "Cathedral City"). It's idempotent, so dropdown values line up exactly
+  // with the normalized filter comparison in renderRepoResults().
+  const cities = [...new Set(repoRecords.map((r) => normalizeCity(r.city)).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  if (repoCity && !cities.includes(repoCity)) cities.unshift(repoCity);
+  return [{ value: '', label: 'Any' }, ...cities.map((c) => ({ value: c, label: c }))];
+}
+
+function repoTypeOptions() {
+  const types = [...new Set(repoRecords.map((r) => String(r.propertyType || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const eff = (repoType || (state.data.improvements?.primary?.type || '')).trim();
+  if (eff && !types.includes(eff)) types.unshift(eff);
+  return [{ value: '', label: 'Any' }, ...types.map((t) => ({ value: t, label: t }))];
+}
+
+// Custom single-select dropdown for the repo filter bar. A native <select>
+// popup is OS-rendered and gets cut off at the screen edge when the list is
+// long; this one is a bounded in-page panel (internal scroll) that flips
+// above the button when there's no room below.
+const repoSelectInstances = new Set();
+document.addEventListener('mousedown', (e) => {
+  for (const inst of [...repoSelectInstances]) {
+    if (!inst.wrap.isConnected) { repoSelectInstances.delete(inst); continue; }
+    if (!inst.wrap.contains(e.target)) inst.close();
+  }
+});
+
+function repoFilterSelect(id, getOptions, getCurrent, onPick) {
+  const wrap = el('div', { class: 'repo-select', id });
+  const btn = el('button', { class: 'repo-select-btn', type: 'button' });
+  const panel = el('div', { class: 'repo-select-panel', hidden: true, tabindex: -1 });
+  let hi = -1;
+
+  const syncBtn = () => {
+    const opt = getOptions().find((o) => o.value === getCurrent());
+    btn.textContent = opt ? opt.label : 'Any';
+  };
+
+  const renderPanel = () => {
+    const opts = getOptions();
+    const cur = getCurrent();
+    if (hi < 0 || hi >= opts.length) hi = Math.max(0, opts.findIndex((o) => o.value === cur));
+    panel.replaceChildren(...opts.map((o, i) => {
+      const b = el('button', {
+        class: `repo-select-opt${o.value === cur ? ' sel' : ''}${i === hi ? ' hi' : ''}`,
+        type: 'button',
+      }, o.label);
+      b.addEventListener('click', () => { onPick(o.value); close(); btn.focus(); });
+      return b;
+    }));
+  };
+
+  const open = () => {
+    renderPanel();
+    panel.hidden = false;
+    wrap.classList.add('open');
+    // Flip above the button when the panel would run off the bottom of the
+    // window and there's more room above.
+    const rect = btn.getBoundingClientRect();
+    const want = Math.min(240, panel.scrollHeight);
+    const below = window.innerHeight - rect.bottom;
+    panel.classList.toggle('up', below < want + 8 && rect.top > below);
+    panel.focus({ preventScroll: true });
+  };
+  const close = () => {
+    if (panel.hidden) return;
+    panel.hidden = true;
+    wrap.classList.remove('open');
+    hi = -1;
+  };
+
+  btn.addEventListener('click', () => (panel.hidden ? open() : close()));
+  btn.addEventListener('keydown', (e) => {
+    if (panel.hidden && ['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(e.key)) { e.preventDefault(); open(); }
+    else if (e.key === 'Escape') close();
+  });
+  panel.addEventListener('keydown', (e) => {
+    const opts = getOptions();
+    if (e.key === 'ArrowDown') { e.preventDefault(); hi = Math.min(opts.length - 1, hi + 1); renderPanel(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); hi = Math.max(0, hi - 1); renderPanel(); }
+    else if (e.key === 'Enter') { e.preventDefault(); const o = opts[hi]; if (o) { onPick(o.value); close(); } btn.focus(); }
+    else if (e.key === 'Escape') { close(); btn.focus(); }
+  });
+
+  syncBtn();
+  wrap.append(btn, panel);
+  const inst = { wrap, close, refresh: () => { syncBtn(); if (!panel.hidden) renderPanel(); } };
+  repoSelectInstances.add(inst);
+  return inst;
+}
+
+let repoCitySelect = null;
+let repoTypeSelect = null;
+
+function refreshRepoFilterOptions() {
+  if (repoCitySelect) repoCitySelect.refresh();
+  if (repoTypeSelect) repoTypeSelect.refresh();
 }
 
 const repoPSF = (r) => (r.buildingArea > 0 ? (r.price || 0) / r.buildingArea : 0);
@@ -1017,7 +1126,9 @@ function renderRepoResults() {
   // Filter
   let rows = repoRecords.filter((r) => {
     if (q && !(String(r.apn || '').toLowerCase().includes(q) || String(r.address || '').toLowerCase().includes(q))) return false;
-    if (city && String(r.city || '').toLowerCase() !== city) return false;
+    // Compare normalized city names so a dropdown value like "Cathedral City"
+    // also matches records stored as "CATHEDRAL CITY 2016".
+    if (city && normalizeCity(r.city).toLowerCase() !== city) return false;
     // Keep comps with no recorded type; drop only those with a different type.
     if (type && r.propertyType && String(r.propertyType).trim().toLowerCase() !== type) return false;
     const psf = repoPSF(r);
@@ -1056,13 +1167,14 @@ function renderRepoResults() {
     return;
   }
 
-  // Nine columns (city is folded under the address; land/age live in the
-  // comp form). Fixed widths + a flexible address column keep the table within
-  // the pane width so it never scrolls horizontally.
+  // Ten columns (land/age live in the comp form). Fixed widths + a flexible
+  // address column keep the table within the pane width so it never scrolls
+  // horizontally.
   const COLS = [
     ['similarity', 'Sim', 58],
     ['apn', 'APN', 92],
     ['address', 'Address', null],
+    ['city', 'City', 90],
     ['propertyType', 'Type', 110],
     ['saleDate', 'Date', 84],
     ['price', 'Price', 84],
@@ -1093,10 +1205,8 @@ function renderRepoResults() {
   const subjectRow = hasSubjectData ? el('tr', { class: 'subject-row' },
     el('td', { class: 'sim' }, '—'),
     el('td', {}, p.apn || '—'),
-    el('td', { class: 'addr' },
-      el('div', { class: 'addr-main', title: titleCase(p.address) || '' }, titleCase(p.address) || '—'),
-      el('div', { class: 'addr-sub' }, normalizeCity(p.city) || ''),
-    ),
+    el('td', { title: titleCase(p.address) || '' }, titleCase(p.address) || '—'),
+    el('td', {}, normalizeCity(p.city) || '—'),
     el('td', {}, imp.type || '—'),
     // Transfers: the subject's transfer date (effective date, matching the
     // report's "Date of Transfer") + transfer price in the Date/Price cells.
@@ -1113,10 +1223,8 @@ function renderRepoResults() {
     const tr = el('tr', { class: isSelected ? 'selected' : '' },
       el('td', { class: 'sim' }, r.__sim > 0 ? `${Math.round(r.__sim)}%` : '—'),
       el('td', {}, r.apn || '—'),
-      el('td', { class: 'addr' },
-        el('div', { class: 'addr-main', title: titleCase(r.address) || '' }, titleCase(r.address) || '—'),
-        el('div', { class: 'addr-sub' }, normalizeCity(r.city) || ''),
-      ),
+      el('td', { title: titleCase(r.address) || '' }, titleCase(r.address) || '—'),
+      el('td', {}, normalizeCity(r.city) || '—'),
       el('td', {}, r.propertyType || '—'),
       el('td', {}, r.saleDate ? fmtDateMDY(r.saleDate) : '—'),
       el('td', { class: 'num' }, r.price > 0 ? fmtCurrency(r.price) : '—'),
@@ -1192,9 +1300,11 @@ function compNumField(label, comp, key, opts = {}) {
   if (opts.prefix) box.append(el('span', { class: 'chip-pre' }, opts.prefix));
   const group = opts.group !== false;
   const input = el('input', { type: 'text', inputmode: 'decimal' });
-  input.value = Number.isFinite(comp[key])
+  // Match numField: blank (not 0) for empty/default numeric fields; a real 0
+  // the user types still reads back as 0 while editing.
+  input.value = (Number.isFinite(comp[key]) && comp[key] !== 0)
     ? (group ? formatCommas(String(comp[key])) : String(comp[key]))
-    : 0;
+    : '';
   input.addEventListener('focus', () => input.select());
   bindCommaInput(input, (n) => compSet(comp, { [key]: n }), group);
   box.append(input);
@@ -1350,12 +1460,8 @@ function compPhotosPanel(comp) {
     fileInput.value = '';
   };
 
-  wrap.ondragover = (e) => { e.preventDefault(); wrap.classList.add('drag'); };
-  wrap.ondragleave = () => wrap.classList.remove('drag');
-  wrap.ondrop = (e) => {
-    e.preventDefault(); wrap.classList.remove('drag');
-    for (const f of e.dataTransfer.files) uploadFile(f);
-  };
+  // Drag & drop onto the panel (OS files + images dragged from a browser tab).
+  bindPhotoDrop(wrap, (files) => { for (const f of files) uploadFile(f); });
 
   const searchBtn = googleImagesBtn(() => comp.address, () => comp.city);
 
@@ -1434,34 +1540,19 @@ function salesTab() {
         el('div', { class: 'repo-filter' },
           el('label', {}, 'City'),
           (() => {
-            const sel = el('select', { class: 'inp' });
-            sel.append(el('option', { value: '' }, 'Any'));
-            const cities = [...new Set(repoRecords.map((r) => String(r.city || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
-            if (repoCity && !cities.includes(repoCity)) cities.unshift(repoCity);
-            for (const c of cities) {
-              const opt = el('option', { value: c }, c);
-              if (c === repoCity) opt.selected = true;
-              sel.append(opt);
-            }
-            sel.addEventListener('change', () => { repoCity = sel.value; renderRepoResults(); });
-            return sel;
+            repoCitySelect = repoFilterSelect('repo-city-select', repoCityOptions, () => repoCity, (v) => { repoCity = v; renderRepoResults(); });
+            return repoCitySelect.wrap;
           })(),
         ),
         el('div', { class: 'repo-filter' },
           el('label', {}, 'Type'),
           (() => {
-            const sel = el('select', { class: 'inp' });
-            sel.append(el('option', { value: '' }, 'Any'));
-            const types = [...new Set(repoRecords.map((r) => String(r.propertyType || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
-            const eff = (repoType || (state.data.improvements?.primary?.type || '')).trim();
-            if (eff && !types.includes(eff)) types.unshift(eff);
-            for (const t of types) {
-              const opt = el('option', { value: t }, t);
-              if (t === eff) opt.selected = true;
-              sel.append(opt);
-            }
-            sel.addEventListener('change', () => { repoType = sel.value; renderRepoResults(); });
-            return sel;
+            // Display the effective type (explicit selection, else the
+            // subject's type — the same fallback the filter itself applies).
+            repoTypeSelect = repoFilterSelect('repo-type-select', repoTypeOptions,
+              () => repoType || (state.data.improvements?.primary?.type || '').trim(),
+              (v) => { repoType = v; renderRepoResults(); });
+            return repoTypeSelect.wrap;
           })(),
         ),
         el('div', { class: 'repo-filter' },
@@ -1604,7 +1695,10 @@ function reconcileTab() {
     const input = el('input', { type: 'text' });
     const display = () => {
       const w = calcValue('reconciliation.weightedValue');
-      input.value = r.finalValue > 0 ? String(r.finalValue) : String(Math.round(w / 5000) * 5000);
+      // Show exactly what the report will use (finalValue, else the 1000-rounded
+      // weightedValue from computeReconciliation) — no separate rounding here,
+      // so the input and the report can never disagree.
+      input.value = r.finalValue > 0 ? String(r.finalValue) : String(w);
     };
     display();
     input.addEventListener('focus', () => input.select());
@@ -2064,15 +2158,15 @@ export function renderForm() {
   const isPf = isPortfolio();
   // The Cost tab is only reachable while the cost approach is enabled; if it
   // gets disabled elsewhere, fall back so we never sit on a hidden tab.
-  if (activeTab === 'cost' && !hasCostData(state.data)) activeTab = 'reconciliation';
+  if (formTab === 'cost' && !hasCostData(state.data)) formTab = 'reconciliation';
 
   const tabs = el('div', { class: 'tab-bar' },
     el('div', { class: 'tabs-box' },
       TABS.filter((t) => t.id !== 'cost' || hasCostData(state.data)).map((t) => {
         const st = tabStatus(t.id);
         return el('button', {
-          class: `tab ${t.id === activeTab ? 'active' : ''}`,
-          onclick: () => { activeTab = t.id; renderForm(); scrollToSection(t.id); },
+          class: `tab ${t.id === formTab ? 'active' : ''}`,
+          onclick: () => { formTab = t.id; renderForm(); scrollToSection(t.id); },
         }, t.label, el('span', { class: `tab-status ${st === 'done' ? 'done' : ''}`, 'data-tab': t.id }, st === 'done' ? '✓' : '•'));
       }),
     ),
@@ -2083,7 +2177,7 @@ export function renderForm() {
   const builders = isPf
     ? { ...TAB_BUILDERS, cover: portfolioSummaryPanel, subject: portfolioSubjectTab }
     : TAB_BUILDERS;
-  for (const node of builders[activeTab]()) {
+  for (const node of builders[formTab]()) {
     if (node) body.append(node);
   }
 
@@ -2101,8 +2195,8 @@ export function renderForm() {
   updateTabStatus();
 
   // Load the comp repository when the Sales tab is active.
-  if (activeTab === 'sales') loadRepo();
+  if (formTab === 'sales') loadRepo();
 }
 
-export function setTab(t) { activeTab = t; }
+export function setTab(t) { formTab = t; }
 export { loadRepo };

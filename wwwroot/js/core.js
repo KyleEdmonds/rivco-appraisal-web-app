@@ -102,6 +102,16 @@ export function hasIncomeData(data) {
   );
 }
 
+// Effective age of a parcel: calendar year of the effective date minus the
+// year the primary building was built. Returns 0 when either input is
+// missing. Single source of truth — form.js (Subject tab, Reconcile) and
+// report.js (cover sheets, portfolio subject sheet) all read through this.
+export function effectiveAge(parcel) {
+  const yb = parcel?.improvements?.primary?.yearBuilt;
+  const ed = parcel?.property?.effectiveDate;
+  return yb && ed ? parseInt(String(ed).slice(0, 4), 10) - yb : 0;
+}
+
 export function computeIncome(data) {
   const { pgiPerSf, vcPct, operatingExpensePct, taxRate, capRate, rentType } = data.income;
   const gfa = data.improvements.primary.grossFloorArea ?? 0;
@@ -115,7 +125,11 @@ export function computeIncome(data) {
   const grossLease = rentType === 'MG' || rentType === 'FSG';
   const propertyTaxes = grossLease ? safe(effectiveGrossIncome * (safe(taxRate) / 100)) : 0;
   const netOperatingIncome = safe(effectiveGrossIncome - operatingExpenses - propertyTaxes);
-  // Overall rate: total deductions expressed as a % of PGI.
+  // Overall rate: total deductions expressed as a % of PGI. NOTE: this is the
+  // app's own convention (a deduction/expense ratio against PGI), NOT the
+  // standard IRV "overall rate" (NOI ÷ value). Pinned by test/contract.test.js
+  // — change the formula only after confirming the intended label with the
+  // appraiser.
   const overallRate = totalPgi > 0 ? safe(((vcLoss + operatingExpenses + propertyTaxes) / totalPgi) * 100) : 0;
   const valueByIncome = capRate > 0 ? safe(netOperatingIncome / (capRate / 100)) : 0;
   return {
@@ -155,17 +169,6 @@ export function computeSales(data) {
     count: comps.length,
     correlatedSF: round2(correlatedSF),
     subjectSF: round2(subjectSF),
-  };
-}
-
-export function computeSalesGridComp(c) {
-  const unadjSF = c.buildingArea > 0 ? safe(c.price / c.buildingArea) : 0;
-  const netAdjPct = safe(ADJ_FIELDS.reduce((s, f) => s + safe(c[f]), 0));
-  const adjSF = safe(unadjSF * (1 + netAdjPct / 100));
-  const landBldgRatio = c.buildingArea > 0 ? safe((c.landArea * SQFT_PER_ACRE) / c.buildingArea) : 0;
-  return {
-    unadjSF: round2(unadjSF), netAdjPct: round2(netAdjPct),
-    adjSF: round2(adjSF), landBldgRatio: round2(landBldgRatio),
   };
 }
 
@@ -252,7 +255,7 @@ export function computeReconciliation(data, cost, income, sales) {
 const ZERO_COMPUTED = {
   landAcres: 0,
   cost: { costNewImprovements: 0, physicalDepreciation: 0, totalDepreciation: 0, depreciatedCost: 0, valueByCost: 0 },
-  income: { totalPgi: 0, vacancyLoss: 0, collectionLoss: 0, effectiveGrossIncome: 0, operatingExpenses: 0, netOperatingIncome: 0, valueByIncome: 0 },
+  income: { totalPgi: 0, vcLoss: 0, effectiveGrossIncome: 0, operatingExpenses: 0, propertyTaxes: 0, overallRate: 0, netOperatingIncome: 0, valueByIncome: 0 },
   sales: { valueBySales: 0, count: 0, correlatedSF: 0, subjectSF: 0 },
   reconciliation: { totalWeight: 0, weightedValue: 0 },
   totalAssessed: 0,
@@ -326,7 +329,6 @@ const numberFmt = new Intl.NumberFormat('en-US', { minimumFractionDigits: 0, max
 export function fmtCurrency(n) { return currencyFmt.format(safe(n)); }
 export function fmtNumber(n) { return numberFmt.format(safe(n)); }
 export function fmtPct(n, digits = 1) { return `${safe(n).toFixed(digits)}%`; }
-export function fmtAcres(n, digits = 4) { return `${safe(n).toFixed(digits)} ac`; }
 export function roundTo1000(n) { return Math.round(safe(n) / 1000) * 1000; }
 export function roundTo5000(n) { return Math.round(safe(n) / 5000) * 5000; }
 export function fmtCurrencyRounded(n) { return currencyFmt.format(roundTo1000(n)); }
@@ -428,6 +430,7 @@ export function createEmptyParcel(apn) {
       transferDocumentNumber: '', ratioCode: '', salePrice: 0,
       appraiserId: '', section: '', appraiserNotes: '',
       caseType: 'transfer',
+      taxYear: '', stipulationDate: '', // appeal / stipulation case metadata
       subjectImage: null, // legacy single ref (kept for migration); superseded by subjectPhotos
       subjectPhotos: [], // list of { source: "gis" } or { source: "upload", file: "..." }
     },
@@ -594,15 +597,6 @@ export function resolvePhotoUrl(data, photo) {
   return null;
 }
 
-// Resolves the subject photo list (property.subjectPhotos) to displayable URLs.
-// Returns [] when there are no photos.
-export function resolveSubjectImageUrls(data) {
-  const p = data?.property;
-  if (!p) return [];
-  const photos = Array.isArray(p.subjectPhotos) ? p.subjectPhotos : [];
-  return photos.map((ph) => resolvePhotoUrl(data, ph)).filter(Boolean);
-}
-
 // Resolves the subject's explicit photos (uploads and Google maps — never the
 // GIS satellite, which belongs to the cover) to displayable URLs. Combines the
 // legacy single subjectImage with the subjectPhotos list, deduped.
@@ -764,6 +758,10 @@ export async function saveCurrent() {
       if (e && e.message && e.message.startsWith('404')) {
         const { id } = await api.createAppraisal(portfolioPayload());
         state.id = id;
+        // Surface the fallback: the old WIP row was deleted elsewhere, so this
+        // save silently created a NEW appraisal. Without the toast the user
+        // could end up with two WIPs and no indication which one is live.
+        toast('The saved WIP no longer exists on the server — a new one was created.', true);
       } else {
         throw e;
       }
@@ -815,8 +813,9 @@ export function activeParcelIndex() {
 }
 
 // The report mode: a multi-parcel appraisal always presents as a portfolio
-// (portfolio cover + standard body sections). `viewMode` is kept for
-// serialization/back-compat but no longer drives the UI.
+// (portfolio cover + standard body sections). `state.viewMode` is serialized
+// for back-compat (the C# Portfolio model round-trips it) but no longer drives
+// any UI — the mode is derived from the parcel count alone.
 export function reportMode() {
   return isPortfolio() ? 'portfolio' : 'parcel';
 }
@@ -848,12 +847,9 @@ export function removeParcel(index) {
   if (index === active) active = 0;
   else if (index < active) active = active - 1;
   state.portfolio.activeParcelIndex = clampIndex(active, state.portfolio.parcels.length);
-  syncActiveData();
-  markDirty();
-}
-
-export function resetActiveParcel() {
-  state.portfolio.parcels[activeParcelIndex()] = createEmptyParcel('');
+  // A single-parcel appraisal is never a portfolio view; reset the (serialized)
+  // viewMode so a stale 'portfolio' can't survive parcel removal.
+  if (state.portfolio.parcels.length <= 1) state.viewMode = 'parcel';
   syncActiveData();
   markDirty();
 }
@@ -1070,8 +1066,8 @@ export async function clearLocalWorkspace() {
   try { await idbDel(IDB_KEY); } catch { /* ignore */ }
 }
 
-// --- WIP export / import -----------------------------------------------------
-// Lossless JSON round-trip of the working appraisal (mirrors the reference
+// --- WIP export ---------------------------------------------------------------
+// Lossless JSON download of the working appraisal (mirrors the reference
 // app's .wip.json). The envelope carries provenance; `data` is the appraisal.
 export function exportWip() {
   const payload = {
@@ -1089,21 +1085,6 @@ export function exportWip() {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-export async function importWip(file) {
-  const text = await file.text();
-  let parsed;
-  try { parsed = JSON.parse(text); } catch { throw new Error('Not valid JSON'); }
-  const data = parsed && typeof parsed === 'object' ? (parsed.data ?? parsed) : null;
-  if (!data || typeof data !== 'object') {
-    throw new Error('Not a valid WIP file (missing appraisal data)');
-  }
-  // Accept either a portfolio ({ parcels }) or a legacy single-parcel ({ property }).
-  if (!Array.isArray(data.parcels) && !data.property) {
-    throw new Error('Not a valid WIP file (missing appraisal data)');
-  }
-  return normalizePortfolio(data);
 }
 
 // --- local (machine-only) comp store -----------------------------------------

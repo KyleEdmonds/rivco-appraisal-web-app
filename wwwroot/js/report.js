@@ -6,7 +6,7 @@ import {
   fmtCurrency, fmtCurrencyRounded, fmtNumber, fmtPct, fmtAcresNum, titleCase, normalizeCity, fmtDate, todayISO,
   generateReconciliationNarrative, resolveSubjectImageUrl,
   resolveSubjectPhotoUrls, resolveCoverPhotoUrl, resolveCompPhotoUrls, photoImg,
-  computePortfolioAggregate, reportMode,
+  computePortfolioAggregate, reportMode, effectiveAge,
 } from './core.js';
 import { compositeParcelMap } from './mapimg.js';
 
@@ -159,7 +159,7 @@ function transferCover(d, total) {
     field('City', normalizeCity(p.city)),
     field('Property Type', imp.type),
     !vacant ? field('Year Built', imp.yearBuilt ? String(imp.yearBuilt) : '') : null,
-    !vacant && imp.yearBuilt ? field('Effective Age', p.effectiveDate ? String(parseInt(String(p.effectiveDate).slice(0, 4), 10) - imp.yearBuilt) : '') : null,
+    !vacant && imp.yearBuilt ? field('Effective Age', p.effectiveDate ? String(effectiveAge(d)) : '') : null,
     !vacant ? field('Building Area', imp.grossFloorArea > 0 ? `${fmtNumber(imp.grossFloorArea)} SF` : '') : null,
     field('Site Area', land.acres > 0 ? `${land.acres.toFixed(2)} ac` : (land.siteAreaSqFt > 0 ? `${fmtNumber(land.siteAreaSqFt)} SF` : '')),
   ].filter(Boolean)));
@@ -800,7 +800,7 @@ function subjectPropertySheet(d) {
     covField('Acres', l.acres > 0 ? fmtAcresNum(l.acres) : ''),
     !vacant ? covField('Quality', b.quality) : null,
     !vacant ? covField('Year Built', b.yearBuilt) : null,
-    !vacant && b.yearBuilt ? covField('Effective Age', p.effectiveDate ? String(parseInt(String(p.effectiveDate).slice(0, 4), 10) - b.yearBuilt) : '') : null,
+    !vacant && b.yearBuilt ? covField('Effective Age', p.effectiveDate ? String(effectiveAge(d)) : '') : null,
     !vacant ? covField('Condition', b.condition) : null,
     covField('Zoning', l.zoning),
   ].filter(Boolean)));
@@ -946,11 +946,6 @@ function portfolioSubjectSheet(agg) {
     String(a.property?.apn || '').localeCompare(String(b.property?.apn || ''), undefined, { numeric: true }));
   const gfaOf = (p) => (p.improvements?.primary?.grossFloorArea ?? 0) +
     (p.improvements?.outbuildings ?? []).reduce((s, o) => s + (o?.grossFloorArea ?? 0), 0);
-  const effAge = (p) => {
-    const yb = p.improvements?.primary?.yearBuilt;
-    const ed = p.property?.effectiveDate;
-    return yb && ed ? String(parseInt(String(ed).slice(0, 4), 10) - yb) : '';
-  };
   const apns = sorted.map((p) => p.property?.apn).filter(Boolean);
   const apnRange = apns.length > 1 ? `${apns[0]} – ${apns[apns.length - 1]}` : (apns[0] || '—');
   const rows = sorted.map((p, i) => {
@@ -968,7 +963,7 @@ function portfolioSubjectSheet(agg) {
       l.acres > 0 ? fmtAcresNum(l.acres) : '—',
       b.quality || '—',
       b.yearBuilt || '—',
-      effAge(p) || '—',
+      (b.yearBuilt && pr.effectiveDate) ? String(effectiveAge(p)) : '—',
       b.condition || '—',
       l.zoning || '—',
     ];

@@ -16,8 +16,10 @@ public static class AppraisalJson
 {
     /// <summary>
     /// camelCase property naming (matches the JS model and the persisted
-    /// JSON blobs), no indentation, unknown properties preserved on
-    /// re-serialization via <see cref="JsonSerializerOptions"/> defaults.
+    /// JSON blobs), no indentation. NOTE: System.Text.Json drops members
+    /// that have no matching property on typed deserialization — the C#
+    /// models must mirror the JS data model (core.js createEmptyParcel)
+    /// 1:1 or fields are silently lost on every server save.
     /// </summary>
     public static readonly JsonSerializerOptions Options = new()
     {
