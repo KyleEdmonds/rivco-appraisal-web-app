@@ -4,11 +4,11 @@
 import {
   el, refreshTopBar, state, computeAppraisal, hasCostData, hasIncomeData,
   fmtCurrency, fmtCurrencyRounded, fmtNumber, fmtPct, fmtAcresNum, titleCase, normalizeCity, fmtDate, todayISO,
-  generateReconciliationNarrative, resolveSubjectImageUrl,
+  generateReconciliationNarrative,
   resolveSubjectPhotoUrls, resolveCoverPhotoUrl, resolveCompPhotoUrls, photoImg,
   computePortfolioAggregate, reportMode, effectiveAge,
 } from './core.js';
-import { compositeParcelMap } from './mapimg.js';
+import { compositeParcelMap, compositeSalesMap, formatApn } from './mapimg.js';
 
 // Letter page wrapper: navy masthead + body + footer (matches original ReportSheet).
 function reportTitle(d) {
@@ -98,10 +98,10 @@ const BUILDING_ADJ = new Set(['adjBuildingSize', 'adjAge', 'adjQuality', 'adjCon
 // --- unified section boxes (shared by the cover and the body sheets) ---------
 // A navy-header box over a label/value grid. The cover and the subject sheet
 // both build from these so they read as one consistent design language.
-function covField(label, value, big = false) {
+function covField(label, value) {
   return el('div', { class: 'cov-field' },
     el('div', { class: 'cov-k' }, label),
-    el('div', { class: big ? 'cov-v cov-v-lg' : 'cov-v' }, value || '—'),
+    el('div', { class: 'cov-v' }, value || '—'),
   );
 }
 function covBox(title, body) {
@@ -164,10 +164,10 @@ function transferCover(d, total) {
   const hasAddr = !!(p.address && String(p.address).trim());
   const titleLine = hasAddr
     ? [titleCase(p.address), p.zip].filter(Boolean).join(', ')
-    : (p.apn ? `APN ${p.apn}` : titleCase(imp.type) || 'Subject Property');
+    : (p.apn ? `APN ${formatApn(p.apn)}` : titleCase(imp.type) || 'Subject Property');
   const metaLine = [
     hasAddr ? normalizeCity(p.city) : '',
-    hasAddr && p.apn ? `APN ${p.apn}` : '',
+    hasAddr && p.apn ? `APN ${formatApn(p.apn)}` : '',
     imp.type,
     p.effectiveDate ? fmtDate(p.effectiveDate) : '',
   ].filter(Boolean).join('   ·   ');
@@ -192,11 +192,11 @@ function transferCover(d, total) {
     covField('Ratio Code', p.ratioCode),
     covField('Section', p.section),
     covField('Date of Report', fmtDate(p.reportDate)),
-    covField('Sale Price', fmtCurrency(p.salePrice), true),
-    covField(salePerUnit ? salePerUnit.label : 'Sale Price / SF', salePerUnit ? salePerUnit.value : '', !!salePerUnit),
-    covField('Enrolled Value', fmtCurrency(d.cover.totalPosted), true),
-    covField(postedPerUnit ? postedPerUnit.label : 'Enrolled Value / SF', postedPerUnit ? postedPerUnit.value : '', !!postedPerUnit),
-    covField('Appraiser ID', p.appraiserId, true),
+    covField('Sale Price', fmtCurrency(p.salePrice)),
+    covField(salePerUnit ? salePerUnit.label : 'Sale Price / SF', salePerUnit ? salePerUnit.value : ''),
+    covField('Enrolled Value', fmtCurrency(d.cover.totalPosted)),
+    covField(postedPerUnit ? postedPerUnit.label : 'Enrolled Value / SF', postedPerUnit ? postedPerUnit.value : ''),
+    covField('Appraiser ID', p.appraiserId),
     p.appraiserNotes ? notesField : null,
   ));
 
@@ -827,33 +827,22 @@ function compDetailSheets(d) {
     const unadjSF = c.buildingArea > 0 ? c.price / c.buildingArea : 0;
     const net = ADJ_KEYS.reduce((s, f) => s + (Number(c[f]) || 0), 0);
     const adjSF = unadjSF * (1 + net / 100);
-    const adjRows = ADJ_KEYS
-      .map((f) => [f.replace('adj', '').replace(/([A-Z])/g, ' $1').trim().toLowerCase().replace(/\b\w/g, (m) => m.toUpperCase()), Number(c[f]) || 0])
-      .filter(([, v]) => v !== 0);
-
+    // The comp's identity and its adjustment result share one box; the full
+    // adjustment grid (including the land-to-building ratio) lives on the
+    // sales comparison sheet.
     const idBox = covBox(`Comparable #${i + 1}`, covGrid([
       covField('Parcel', c.parcel),
       covField('Address', [titleCase(c.address), normalizeCity(c.city)].filter(Boolean).join(', ')),
       covField('Sale Date', fmtDate(c.saleDate)),
-      covField('Sale Price', c.price > 0 ? fmtCurrency(c.price) : '', true),
+      covField('Sale Price', c.price > 0 ? fmtCurrency(c.price) : ''),
       covField('Age', c.age),
       covField('Quality', c.quality),
       covField('Condition', c.condition),
       covField('Land Area', c.landArea > 0 ? fmtAcresNum(c.landArea) : ''),
       covField('Building Area', c.buildingArea > 0 ? `${fmtNumber(c.buildingArea)} SF` : ''),
-      covField('Land to Bldg. Ratio', c.landArea > 0 && c.buildingArea > 0 ? (c.buildingArea / c.landArea).toFixed(2) : ''),
-    ]));
-
-    const adjBox = covBox('Adjustments',
-      adjRows.length > 0
-        ? table(['Adjustment', 'Amount'], [...adjRows, ['Net Adjustment', net]])
-        : el('div', { class: 'cov-notes' }, 'No adjustments'),
-    );
-
-    const resultBox = covBox('Result', covGrid([
-      covField('Unadjusted $/SF', unadjSF > 0 ? fmtCurrency(unadjSF) : ''),
       covField('Net Adjustment', `${net > 0 ? '+' : ''}${net}%`),
-      covField('Adjusted $/SF', adjSF > 0 ? fmtCurrency(adjSF) : '', true),
+      covField('Unadjusted $/SF', unadjSF > 0 ? fmtCurrency(unadjSF) : ''),
+      covField('Adjusted $/SF', adjSF > 0 ? fmtCurrency(adjSF) : ''),
     ]));
 
     const photos = resolveCompPhotoUrls(c);
@@ -867,21 +856,42 @@ function compDetailSheets(d) {
     return [
       el('div', { class: 'cov-stack' },
         idBox,
-        adjBox,
-        resultBox,
         photosBox,
       ),
     ];
   });
 }
 
+// Map of Comparable Sales: the subject + every comp composited onto satellite
+// imagery in one image (browser-side, cached). Parcels with a county APN use
+// their geometry (outline + APN label); address-only comps are geocoded through
+// /api/geocode and drawn as red markers. Auto-regenerates on every report
+// render — no manual step after comps are finalized. If nothing resolves, the
+// map is unavailable and the Locations table below still lists every parcel.
 function mapSheet(d) {
   const p = d.property;
   const comps = d.sales.comparables || [];
-  const subjUrl = resolveSubjectImageUrl(d);
-  const img = subjUrl
-    ? el('div', { class: 'img-cell' }, photoImg(subjUrl, 'Map'))
-    : el('div', { class: 'img-cell empty' }, el('div', { class: 'img-cap' }, 'No map'));
+  const items = [
+    { apn: p.apn, address: p.address, city: p.city },
+    ...comps.map((c) => ({ apn: c.parcel, address: c.address, city: c.city })),
+  ].filter((it) => String(it.apn || '').trim() || String(it.address || '').trim());
+  const img = el('div', { class: 'img-cell comp-map-cell' },
+    el('div', { class: 'comp-map-loading' }, 'Compositing comparable sales map…'));
+  if (items.length > 0) {
+    compositeSalesMap(items)
+      .then((dataUrl) => {
+        if (!img.isConnected) return; // re-rendered while loading
+        img.replaceChildren(dataUrl
+          ? photoImg(dataUrl, 'Map of comparable sales')
+          : el('div', { class: 'img-cap' }, 'Map unavailable — no parcel geometry or geocoded address'));
+      })
+      .catch(() => {
+        if (!img.isConnected) return;
+        img.replaceChildren(el('div', { class: 'img-cap' }, 'Map unavailable'));
+      });
+  } else {
+    img.replaceChildren(el('div', { class: 'img-cap' }, 'No map — set parcel numbers or addresses'));
+  }
   return [
     heading('Map of Comparable Sales'),
     img,

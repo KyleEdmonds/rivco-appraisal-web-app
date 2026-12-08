@@ -1610,10 +1610,8 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
    lay out evenly (empty tracks collapse). */
 .cov-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px 20px; }
 .cov-field { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.cov-k { font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
-.cov-v { font-size: 14px; font-weight: 600; color: #0f172a; font-variant-numeric: tabular-nums; }
-/* Emphasized value (headline money figures in the Valuation box). */
-.cov-v-lg { font-size: 20px; font-weight: 700; color: var(--navy); }
+.cov-k { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.cov-v { font-size: 16px; font-weight: 600; color: #0f172a; font-variant-numeric: tabular-nums; }
 /* Notes body. */
 .cov-notes { font-size: 13px; line-height: 1.6; color: #475569; white-space: pre-wrap; }
 /* Fixed 4-column grid (hero valuation band headline figures). */
@@ -1630,25 +1628,44 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
    table, and a bottom row (photo + signature block). Scoped via
    .cov-inner-tf so the General cover keeps its original stacked layout.
    The report title lives here (not in the masthead) on this cover. */
-.cov-inner-tf { gap: 12px; }
+.cov-inner-tf { gap: 16px; }
 .cov-inner-tf .cov-body { padding: 10px 14px; }
-.cov-title { flex: 0 0 auto; text-align: center; font-size: 16px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.14em; color: var(--navy); }
+/* Extra air above the report title so the title block breathes. A short
+   gold divider (the county accent) anchors the title over the address. */
+.cov-title { flex: 0 0 auto; margin-top: 32px; text-align: center; font-size: 20px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.14em; color: var(--navy); }
+.cov-title::after {
+  content: '';
+  display: block;
+  width: 72px;
+  height: 3px;
+  background: var(--gold);
+  margin: 14px auto 0;
+}
 /* Centered address banner: big address over a small-caps meta line,
-   closed by a navy rule (the classic title block). */
-.cov-addr { flex: 0 0 auto; text-align: center; padding: 4px 0 10px; border-bottom: 2px solid var(--navy); }
+   closed by a double rule (2px navy over a 1px gold hairline — the
+   classic title block). The 40px bottom padding leaves air between
+   the meta (subtitle) line and the rules. */
+.cov-addr { position: relative; flex: 0 0 auto; text-align: center; padding: 10px 0 40px; border-bottom: 2px solid var(--navy); }
+.cov-addr::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -4px;
+  height: 1px;
+  background: var(--gold);
+}
 .cov-addr-main { font-size: 26px; font-weight: 800; letter-spacing: -0.01em; color: #0f172a; }
 .cov-addr-meta { margin-top: 6px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
 /* Facts table: fixed 5-column label/value grid. Notes get their own full
-   row. All values in the table share one size (20px) and weight (600) —
-   the money figures additionally carry the navy cov-v-lg emphasis; the
-   admin row and notes stay in the regular dark/slate value styling.
-   Labels are 12px. */
+   row. All values share the base styling (16px, weight 600) — admin row,
+   money figures, and notes are uniform; only the notes row is smaller
+   (13px) for its full-width prose. Labels use the base 10px. */
 .cov-facts { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px 14px; }
-.cov-facts .cov-k { font-size: 12px; white-space: nowrap; }
-.cov-facts .cov-v { font-size: 20px; }
+.cov-facts .cov-k { white-space: nowrap; }
 .cov-facts .cov-field-nowrap .cov-v { white-space: nowrap; }
 .cov-field-full { grid-column: 1 / -1; }
-.cov-facts .cov-field-full .cov-v { font-size: 15px; font-weight: 400; line-height: 1.5; color: #475569; white-space: pre-wrap; }
+.cov-facts .cov-field-full .cov-v { font-size: 13px; font-weight: 600; line-height: 1.5; color: #475569; white-space: pre-wrap; }
 /* The parcel photo is a direct child of the cover column with flex: 1 (from
    .cov-photo), so it absorbs all leftover space — roughly half the page. */
 .cov-inner-tf .cov-photo img { object-fit: cover; }
@@ -1678,6 +1695,11 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
 .img-cell { width: 100%; display: flex; align-items: center; justify-content: center; border: 1px solid var(--border-soft); background: #fff; margin: 6px 0 10px; padding: 8px; }
 .img-cell img { max-width: 100%; max-height: 460px; object-fit: contain; }
 .img-cell.empty { min-height: 120px; }
+/* Comparable sales map (Map of Comparable Sales sheet): the composite fills
+   the cell; a loading caption shows while the browser composites the image. */
+.comp-map-cell { min-height: 200px; }
+.comp-map-cell img { max-height: 560px; }
+.comp-map-loading { color: var(--muted-2); font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; }
 .img-cap { color: var(--muted-2); font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; }
 
 /* appeal cover */
@@ -2620,14 +2642,15 @@ tr.tq-done td { color: #94a3b8; }
   background: rgba(15, 23, 42, 0.65); border-radius: 4px; pointer-events: none;
 }
 /* APN label on the interactive parcel map: a semi-transparent white pill with
-   dark monospaced text at the polygon's visual center. The divIcon container
-   is 0x0/transparent; the pill centers itself on the point. */
+   dark sans-serif text (the report's font stack) at the polygon's visual
+   center. The divIcon container is 0x0/transparent; the pill centers itself
+   on the point. */
 .apn-label { background: transparent; border: none; }
 .apn-label-box {
   display: inline-block; width: max-content;
   transform: translate(-50%, -50%);
   padding: 2px 7px;
-  font-family: ui-monospace, 'Cascadia Code', 'Consolas', 'Menlo', monospace;
+  font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
   font-size: 14px; font-weight: 700; white-space: nowrap;
   color: #0f172a;
   background: rgba(255, 255, 255, 0.5);

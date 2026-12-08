@@ -192,18 +192,19 @@ function loadImage(url) {
 
 // Draw a readable APN label with a semi-transparent background box, clamped so
 // it stays inside the image. Mirrors the interactive map's .apn-label-box CSS
-// (app.css): monospace bold text, 2px/7px padding, 4px corner radius,
-// semi-transparent white fill, dark text, soft shadow.
+// (app.css): bold sans-serif text (the report's font stack), 2px/7px padding,
+// 4px corner radius, semi-transparent white fill, dark text, soft shadow.
 function drawApnLabel(ctx, apn, px, py, W, H, fontSize) {
   ctx.save();
-  ctx.font = `bold ${fontSize}px ui-monospace, 'Cascadia Code', 'Consolas', 'Menlo', monospace`;
+  ctx.font = `bold ${fontSize}px 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif`;
   const tw = ctx.measureText(apn).width;
   const th = fontSize; // em-box height
-  // Horizontal padding matches the CSS `padding: 2px 7px`. Vertical padding is
-  // larger than the CSS 2px because the CSS pill's height comes from the text
-  // line-height PLUS padding, whereas the canvas box is only fontSize tall —
-  // without the extra padY the pill renders flatter/shorter than the live map.
-  const padX = 7, padY = 9;
+  // Padding scales with the font so the whole pill shrinks/grows as one unit
+  // (~7px/9px at the old 24px size). Vertical padding is larger than the CSS
+  // 2px because the CSS pill's height comes from the text line-height PLUS
+  // padding, whereas the canvas box is only fontSize tall — without the extra
+  // padY the pill renders flatter/shorter than the live map.
+  const padX = fontSize * 0.29, padY = fontSize * 0.375;
   const boxW = tw + padX * 2, boxH = th + padY * 2;
   const r = 4; // matches the CSS `border-radius: 4px`
   let boxX = px - boxW / 2, boxY = py - boxH / 2;
@@ -298,9 +299,12 @@ async function drawTiles(ctx, url, xmin, ymin, xmax, ymax, W, H, z, minTx, maxTx
 // data URL. `ringsByApn` is an array of { apn, rings } (rings = [lng,lat][]).
 // A single parcel uses the default 0.4 padding and a 15px label; a clustered
 // portfolio passes a tighter padding (0.15) and labels scale with the frame.
-export async function compositeRings(ringsByApn, { padding = 0.4, baseWidth = 1200, bounds = null } = {}) {
+export async function compositeRings(ringsByApn, { padding = 0.4, baseWidth = 1200, bounds = null, points = [] } = {}) {
   const allRings = [];
   for (const { rings } of ringsByApn) allRings.push(...rings);
+  // Geocoded points (address-only comps) contribute a single-point ring so the
+  // extent covers them too.
+  for (const { lng, lat } of points) allRings.push([[lng, lat]]);
   if (allRings.length === 0) return null;
   // When explicit bounds are supplied (a captured interactive-map view), use
   // them verbatim instead of deriving a parcel-bbox extent. The pixel size is
@@ -350,11 +354,27 @@ export async function compositeRings(ringsByApn, { padding = 0.4, baseWidth = 12
       ctx.lineJoin = 'round';
       ctx.stroke();
     }
-  // APN labels at each parcel's visual center. Font scales with the frame for
-  // a clustered portfolio so it stays proportional to the (now larger)
-  // parcels; a single parcel uses 24px so it reads at the interactive map's
-  // apparent size once the 1200px composite is displayed at ~half width.
-  const labelFont = ringsByApn.length > 1 ? W * 0.011 : 24;
+  // Label font scales with the frame for a clustered portfolio / multi-point
+  // map so it stays proportional; a single parcel uses 21px so the APN pill
+  // reads clearly once the 1200px composite is displayed at ~half width. The
+  // pill padding scales with this size (see drawApnLabel), so the whole pill
+  // grows/shrinks as one unit.
+  const labelFont = (ringsByApn.length + points.length) > 1 ? W * 0.011 : 21;
+  // Red markers for geocoded points (address-only comps), drawn above the
+  // outlines: a filled dot with a white ring, and the label pill just above.
+  const markerR = Math.max(4, W * 0.0045);
+  for (const { label, lng, lat } of points) {
+    const [px, py] = Pt([lng, lat]);
+    ctx.beginPath();
+    ctx.arc(px, py, markerR, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(220,38,38,0.95)';
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = Math.max(1.5, markerR * 0.4);
+    ctx.stroke();
+    drawApnLabel(ctx, label, px, py - markerR * 2.4, W, H, labelFont);
+  }
+  // APN labels at each parcel's visual center.
   for (const { apn, rings } of ringsByApn) {
     // Same anchor as the interactive map: pole of inaccessibility (visual
     // center), falling back to the centroid for degenerate geometry.
@@ -412,6 +432,71 @@ export async function compositeParcelMap(apns, opts = {}) {
   }));
   if (ringsByApn.length === 0) return null;
   const url = await compositeRings(ringsByApn, opts);
+  if (url && !opts.noCache) cacheSet(key, url);
+  return url;
+}
+
+// Geocode a street address through the /api/geocode proxy (same key pattern as
+// /api/staticmap). Returns { lat, lng } for the first result, or null when the
+// proxy is unconfigured / offline / no match. Session-cached per address so
+// repeated report renders don't re-hit the API.
+const geoCache = new Map();
+export async function geocodeAddress(address, city = '') {
+  const addr = String(address || '').trim();
+  if (!addr) return null;
+  const cty = String(city || '').trim();
+  const key = `${addr}|${cty}`.toLowerCase();
+  if (geoCache.has(key)) return geoCache.get(key);
+  const q = cty ? `${addr}, ${cty}` : addr;
+  let loc = null;
+  try {
+    const r = await fetch('/api/geocode?address=' + encodeURIComponent(q));
+    if (r.ok) {
+      const j = await r.json();
+      const g = j?.results?.[0]?.geometry?.location;
+      if (g && Number.isFinite(g.lat) && Number.isFinite(g.lng)) loc = { lat: g.lat, lng: g.lng };
+    }
+  } catch { /* offline */ }
+  geoCache.set(key, loc);
+  return loc;
+}
+
+// Map of Comparable Sales: the subject + every comp in one composite. Parcels
+// with a county APN use their geometry (blue outline + APN label); entries
+// without geometry (address-only comps) are geocoded and drawn as red markers.
+// `items` is an array of { apn, address, city }. Returns a PNG data URL, or
+// null when nothing resolves. Cached on the item list like compositeParcelMap.
+export async function compositeSalesMap(items, opts = {}) {
+  const list = (items || []).filter((it) =>
+    it && (String(it.apn || '').trim() || String(it.address || '').trim()));
+  if (list.length === 0) return null;
+  const key = 'sales|' + list
+    .map((it) => `${String(it.apn || '').trim()}:${String(it.address || '').trim()}`)
+    .join('_') + '|' + (opts.baseWidth ?? 1200);
+  if (!opts.noCache) {
+    const hit = cacheGet(key);
+    if (hit) return hit;
+  }
+  const ringsByApn = [];
+  const points = [];
+  await Promise.all(list.map(async (it) => {
+    const apn = String(it.apn || '').trim();
+    const label = apn ? formatApn(apn) : String(it.address || '').trim();
+    if (/^\d+$/.test(apn)) {
+      let shape = '';
+      try {
+        const r = await fetch('/api/parcel-data/' + encodeURIComponent(apn));
+        if (r.ok) { const j = await r.json(); shape = j.shape || ''; }
+      } catch { /* offline */ }
+      const rings = parseWktRings(shape);
+      if (rings.length > 0) { ringsByApn.push({ apn, rings }); return; }
+    }
+    // No APN geometry (or no APN at all) — fall back to geocoding the address.
+    const loc = await geocodeAddress(it.address, it.city);
+    if (loc) points.push({ label, lng: loc.lng, lat: loc.lat });
+  }));
+  if (ringsByApn.length === 0 && points.length === 0) return null;
+  const url = await compositeRings(ringsByApn, { ...opts, points });
   if (url && !opts.noCache) cacheSet(key, url);
   return url;
 }
