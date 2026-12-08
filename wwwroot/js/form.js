@@ -605,6 +605,48 @@ function googleImagesBtn(getAddr, getCity) {
   return btn;
 }
 
+// "🗺 Map" button: fetch a Google Static Map image of the given address + city
+// (read live at click time) and hand it to addPhoto as a pending photo tagged
+// source 'map' — so it stays with the report on the user's PC (form, report
+// preview, PDF) and is never uploaded to the server's parcel page. Shared by
+// the Subject Photos panel and each Comparable's photos panel. The Google
+// Static Maps key lives server-side: the browser calls the /api/staticmap
+// proxy (Program.cs), which appends the key and streams the image back. The
+// key is never exposed to page visitors.
+function googleMapBtn(getAddr, getCity, addPhoto) {
+  const btn = el('button', { class: 'btn tiny img-mode-btn', title: 'Add a Google map image of the address + city' }, '🗺 Map');
+  btn.onclick = async () => {
+    const addr = String(getAddr() || '').trim();
+    const city = String(getCity() || '').trim();
+    if (!addr && !city) { toast('Set an address first', true); return; }
+    const center = [addr, city].filter(Boolean).join(', ');
+    // A red pin at the geocoded address (same location as the center). The
+    // '|' option separators are URL-encoded by encodeURIComponent.
+    const marker = `size:mid|color:0xFF0000|${center}`;
+    const url = '/api/staticmap'
+      + `?center=${encodeURIComponent(center)}`
+      + '&zoom=14&size=560x400&scale=2&maptype=hybrid'
+      + `&markers=${encodeURIComponent(marker)}`;
+    btn.disabled = true;
+    try {
+      const r = await fetch(url);
+      if (!r.ok) {
+        let msg = `status ${r.status}`;
+        try { const j = await r.json(); if (j && j.error) msg = j.error; } catch { /* not JSON */ }
+        throw new Error(msg);
+      }
+      const blob = await r.blob();
+      if (!blob.type.startsWith('image/')) throw new Error('response was not an image');
+      readPendingPhoto(new File([blob], `map-${Date.now()}.png`, { type: blob.type }), (photo) => addPhoto(photo), 'map');
+    } catch (e) {
+      toast(`Map image failed: ${e.message}`, true);
+    } finally {
+      btn.disabled = false;
+    }
+  };
+  return btn;
+}
+
 // Build a "📋 Clipboard" paste button wired to uploadFile(f). Shared by the
 // Subject Photos panel and each Comparable's photos panel so both offer the
 // same one-click clipboard paste. On 127.0.0.1 the browser grants clipboard
@@ -729,42 +771,8 @@ function subjectPhotosPanel() {
   const pasteBtn = clipboardPasteBtn(uploadFile);
 
   // Add a Google Static Map image of the property's address + city as a
-  // subject photo. Tagged source 'map' so it stays with the report on the
-  // user's PC (form, report preview, PDF) and is never uploaded to the
-  // server's parcel page.
-  const mapBtn = el('button', { class: 'btn tiny img-mode-btn', title: 'Add a Google map image of the address + city' }, '🗺 Map');
-  mapBtn.onclick = async () => {
-    const addr = String(p.address || '').trim();
-    const city = String(p.city || '').trim();
-    if (!addr && !city) { toast('Set an address first', true); return; }
-    const center = [addr, city].filter(Boolean).join(', ');
-    // A red pin at the geocoded address (same location as the center). The
-    // '|' option separators are URL-encoded by encodeURIComponent.
-    const marker = `size:mid|color:0xFF0000|${center}`;
-    // The Google Static Maps key lives server-side: the browser calls the
-    // /api/staticmap proxy (Program.cs), which appends the key and streams
-    // the image back. The key is never exposed to page visitors.
-    const url = '/api/staticmap'
-      + `?center=${encodeURIComponent(center)}`
-      + '&zoom=14&size=560x400&scale=2&maptype=hybrid'
-      + `&markers=${encodeURIComponent(marker)}`;
-    mapBtn.disabled = true;
-    try {
-      const r = await fetch(url);
-      if (!r.ok) {
-        let msg = `status ${r.status}`;
-        try { const j = await r.json(); if (j && j.error) msg = j.error; } catch { /* not JSON */ }
-        throw new Error(msg);
-      }
-      const blob = await r.blob();
-      if (!blob.type.startsWith('image/')) throw new Error('response was not an image');
-      readPendingPhoto(new File([blob], `map-${Date.now()}.png`, { type: blob.type }), (photo) => addPhoto(photo), 'map');
-    } catch (e) {
-      toast(`Map image failed: ${e.message}`, true);
-    } finally {
-      mapBtn.disabled = false;
-    }
-  };
+  // subject photo (shared helper — tagged source 'map', never uploaded).
+  const mapBtn = googleMapBtn(() => p.address, () => p.city, addPhoto);
 
   const searchBtn = googleImagesBtn(() => p.address, () => p.city);
 
@@ -1477,7 +1485,11 @@ function compPhotosPanel(comp) {
   // which adds the pasted image to comp.photos).
   const pasteBtn = clipboardPasteBtn(uploadFile);
 
-  modeBtns.append(gisBtn, uploadBtn, pasteBtn, searchBtn);
+  // Add a Google Static Map image of the comp's address + city (shared helper;
+  // tagged source 'map' so it stays with the report and is never uploaded).
+  const mapBtn = googleMapBtn(() => comp.address, () => comp.city, addPhoto);
+
+  modeBtns.append(gisBtn, uploadBtn, pasteBtn, mapBtn, searchBtn);
   wrap.append(
     el('div', { class: 'img-panel-head' }, el('span', { class: 'img-panel-title' }, 'Comparable Photos'), modeBtns),
     grid,
