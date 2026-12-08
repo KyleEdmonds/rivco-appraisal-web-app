@@ -18,17 +18,17 @@ function reportTitle(d) {
   if (caseType === 'general') return 'Property Valuation Report';
   return 'Transfer Valuation Report';
 }
-function sheet(page, total, content, extraClass) {
+function sheet(page, total, content, extraClass, hideTitle) {
   const p = state.data.property;
   const t = state.tenant;
-  const brand = `${t.countyName || 'County of Riverside'} - ${t.officeName || 'Office of the Assessor'}`;
   return el('div', { class: extraClass ? `sheet ${extraClass}` : 'sheet' },
     el('div', { class: 'sheet-masthead' },
       el('div', { class: 'brand' },
         el('img', { class: 'seal', src: t.sealUrl || '/img/seal.png', alt: '' }),
         el('div', {},
-          el('div', { class: 'report-title' }, reportTitle(state.data)),
-          el('div', { class: 'brand-line' }, brand),
+          hideTitle ? null : el('div', { class: 'report-title' }, reportTitle(state.data)),
+          el('div', { class: 'brand-county' }, t.countyName || 'County of Riverside'),
+          el('div', { class: 'brand-office' }, t.officeName || 'Office of the Assessor'),
         ),
       ),
       el('div', { class: 'dates' },
@@ -130,39 +130,15 @@ function coverSheet(d, total) {
   return transferCover(d, total);
 }
 
-// Transfer cover: unified section boxes (Transfer Details, Appraiser Notes,
-// Property Identification, Valuation) + a full-width parcel photo.
-// The navy masthead (kept via sheet()) stays on top.
+// Transfer cover: traditional layout — a centered address banner, a bordered
+// Transfer & Valuation facts table, then a bottom row with the parcel photo
+// and an appraiser signature block. Property identification lives on the
+// Subject Property sheet, so it is not repeated here. The navy masthead
+// (kept via sheet()) stays on top.
 function transferCover(d, total) {
   const p = d.property;
   const imp = d.improvements.primary;
   const land = d.land;
-
-  // Shared building blocks (see covField/covBox/covGrid above).
-  const field = covField;
-  const box = covBox;
-  const grid = covGrid;
-
-  // Transfer Details.
-  const transferDetails = box('Transfer Details', grid([
-    field('Date of Transfer', fmtDate(p.effectiveDate)),
-    field('Document Number', p.transferDocumentNumber),
-    field('Ratio Code', p.ratioCode),
-  ]));
-
-  // Property Identification — no quality / condition / zoning on the cover.
-  // Building-related fields are omitted for vacant land.
-  const vacant = isVacantLand(imp.type);
-  const propertyId = box('Property Identification', grid([
-    field('APN', p.apn),
-    field('Address', titleCase(p.address)),
-    field('City', normalizeCity(p.city)),
-    field('Property Type', imp.type),
-    !vacant ? field('Year Built', imp.yearBuilt ? String(imp.yearBuilt) : '') : null,
-    !vacant && imp.yearBuilt ? field('Effective Age', p.effectiveDate ? String(effectiveAge(d)) : '') : null,
-    !vacant ? field('Building Area', imp.grossFloorArea > 0 ? `${fmtNumber(imp.grossFloorArea)} SF` : '') : null,
-    field('Site Area', land.acres > 0 ? `${land.acres.toFixed(2)} ac` : (land.siteAreaSqFt > 0 ? `${fmtNumber(land.siteAreaSqFt)} SF` : '')),
-  ].filter(Boolean)));
 
   // Per-unit value: $/SF when there's building area, $/Acre for vacant land.
   // Only populated when the amount is present. `unit` is the label suffix
@@ -183,29 +159,46 @@ function transferCover(d, total) {
   const salePerUnit = perUnit('Sale Price', p.salePrice);
   const postedPerUnit = perUnit('Enrolled Value', d.cover.totalPosted);
 
-  // Valuation — headline money figures (emphasized) on the first row, with
-  // Appraiser ID / Section / Notes on a second row. Both rows share a fixed
-  // 4-column grid so the columns line up vertically: Appraiser ID under Sale
-  // Price, Section under Sale Price/SF, and Notes spanning the Enrolled Value +
-  // Enrolled Value/SF columns. Per-unit cells are reserved (empty when there's
-  // no building area) so alignment always holds.
-  const notesField = field('Notes', p.appraiserNotes);
-  notesField.classList.add('cov-field-span2');
-  const valuation = box('Valuation',
-    el('div', { class: 'cov-val' },
-      el('div', { class: 'cov-grid cov-grid-4' },
-        field('Sale Price', fmtCurrency(p.salePrice), true),
-        salePerUnit ? field(salePerUnit.label, salePerUnit.value, true) : field('', ''),
-        field('Enrolled Value', fmtCurrency(d.cover.totalPosted), true),
-        postedPerUnit ? field(postedPerUnit.label, postedPerUnit.value, true) : field('', ''),
-      ),
-      el('div', { class: 'cov-grid cov-grid-4' },
-        field('Appraiser ID', p.appraiserId),
-        field('Section', p.section),
-        notesField,
-      ),
-    ),
+  // Centered address banner — the classic title block. Vacant land has no
+  // street address, so the title falls back to the APN (then property type).
+  const hasAddr = !!(p.address && String(p.address).trim());
+  const titleLine = hasAddr
+    ? [titleCase(p.address), p.zip].filter(Boolean).join(', ')
+    : (p.apn ? `APN ${p.apn}` : titleCase(imp.type) || 'Subject Property');
+  const metaLine = [
+    hasAddr ? normalizeCity(p.city) : '',
+    hasAddr && p.apn ? `APN ${p.apn}` : '',
+    imp.type,
+    p.effectiveDate ? fmtDate(p.effectiveDate) : '',
+  ].filter(Boolean).join('   ·   ');
+  const banner = el('div', { class: 'cov-addr' },
+    el('div', { class: 'cov-addr-main' }, titleLine || '—'),
+    metaLine ? el('div', { class: 'cov-addr-meta' }, metaLine) : null,
   );
+
+  // Transfer & Valuation facts table — traditional label/value grid in the
+  // unified navy-box style. Five columns: admin fields on the first row, the
+  // money figures on the second (pairs kept together), Notes on its own
+  // full-width row.
+  const notesField = covField('Notes', p.appraiserNotes);
+  notesField.classList.add('cov-field-full');
+  // The document number must never break mid-number, so it gets nowrap (the
+  // grid's auto-minimum track then sizes the column to fit it).
+  const docField = covField('Document Number', p.transferDocumentNumber);
+  docField.classList.add('cov-field-nowrap');
+  const facts = covBox('Transfer & Valuation', el('div', { class: 'cov-facts' },
+    covField('Date of Transfer', fmtDate(p.effectiveDate)),
+    docField,
+    covField('Ratio Code', p.ratioCode),
+    covField('Section', p.section),
+    covField('Date of Report', fmtDate(p.reportDate)),
+    covField('Sale Price', fmtCurrency(p.salePrice), true),
+    covField(salePerUnit ? salePerUnit.label : 'Sale Price / SF', salePerUnit ? salePerUnit.value : '', !!salePerUnit),
+    covField('Enrolled Value', fmtCurrency(d.cover.totalPosted), true),
+    covField(postedPerUnit ? postedPerUnit.label : 'Enrolled Value / SF', postedPerUnit ? postedPerUnit.value : '', !!postedPerUnit),
+    covField('Appraiser ID', p.appraiserId, true),
+    p.appraiserNotes ? notesField : null,
+  ));
 
   // Parcel satellite image — the GIS parcel map is the default when no
   // image has been explicitly selected (an explicit "none" removes it).
@@ -218,12 +211,14 @@ function transferCover(d, total) {
   );
 
   return sheet(1, total,
-    el('div', { class: 'cover-inner cov-inner' },
-      transferDetails,
-      propertyId,
-      valuation,
+    el('div', { class: 'cover-inner cov-inner cov-inner-tf' },
+      el('div', { class: 'cov-title' }, reportTitle(d)),
+      banner,
+      facts,
       photo,
     ),
+    'sheet-cover',
+    true,
   );
 }
 

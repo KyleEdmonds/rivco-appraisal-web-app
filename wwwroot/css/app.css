@@ -1455,7 +1455,10 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
 .sheet-masthead .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .sheet-masthead .seal { width: 44px; height: 44px; flex: 0 0 auto; }
 .sheet-masthead .report-title { font-size: 18px; font-weight: 700; letter-spacing: 0.03em; line-height: 1.1; }
-.sheet-masthead .brand-line { font-size: 10px; color: var(--gold-light); }
+/* Brand lines — county on top, office beneath (two rows, larger than the
+   old single 10px line). */
+.sheet-masthead .brand-county { font-size: 13px; font-weight: 700; letter-spacing: 0.02em; line-height: 1.25; color: var(--gold-light); }
+.sheet-masthead .brand-office { font-size: 11px; line-height: 1.25; color: var(--gold-light); }
 .sheet-masthead .dates { display: flex; align-items: center; gap: 16px; flex: 0 0 auto; text-align: right; }
 .sheet-masthead .dates .d-label { font-size: 8px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--gold-light); }
 .sheet-masthead .dates .d-value { font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -1600,7 +1603,7 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
 .cov-box { flex: 0 0 auto; border: 1px solid var(--navy); background: #fff; display: flex; flex-direction: column; }
 .cov-box > header {
   background: var(--navy); color: #fff; padding: 7px 12px;
-  font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.12em;
+  font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.12em;
 }
 .cov-body { padding: 12px 14px; display: flex; flex-direction: column; }
 /* Label/value grid — auto-fits columns to the box width so 2–7 fields all
@@ -1613,12 +1616,8 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
 .cov-v-lg { font-size: 20px; font-weight: 700; color: var(--navy); }
 /* Notes body. */
 .cov-notes { font-size: 13px; line-height: 1.6; color: #475569; white-space: pre-wrap; }
-/* Valuation box: both rows share a fixed 4-column grid so the columns line up
-   vertically; Notes spans the two right-hand (Enrolled) columns. */
+/* Fixed 4-column grid (hero valuation band headline figures). */
 .cov-grid-4 { grid-template-columns: repeat(4, 1fr); }
-.cov-field-span2 { grid-column: span 2; }
-/* Valuation box: money grid on row 1, appraiser row on row 2. */
-.cov-val { display: flex; flex-direction: column; gap: 12px; }
 /* Parcel photo — full-width, navy header. Grows to fill the leftover vertical
    space so the cover always fits one page; the image is contained (no crop). */
 .cov-photo { flex: 1 1 auto; min-height: 0; border: 1px solid var(--navy); background: #fff; display: flex; flex-direction: column; }
@@ -1626,6 +1625,38 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
 .cov-photo img { flex: 1; min-height: 0; width: 100%; height: 100%; object-fit: contain; }
 .cov-photo-empty { border-style: dashed; }
 .cov-photo-ph { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; font-size: 12px; color: var(--muted-2); letter-spacing: 0.08em; text-transform: uppercase; }
+
+/* Traditional transfer cover — centered address banner, bordered facts
+   table, and a bottom row (photo + signature block). Scoped via
+   .cov-inner-tf so the General cover keeps its original stacked layout.
+   The report title lives here (not in the masthead) on this cover. */
+.cov-inner-tf { gap: 12px; }
+.cov-inner-tf .cov-body { padding: 10px 14px; }
+.cov-title { flex: 0 0 auto; text-align: center; font-size: 16px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.14em; color: var(--navy); }
+/* Centered address banner: big address over a small-caps meta line,
+   closed by a navy rule (the classic title block). */
+.cov-addr { flex: 0 0 auto; text-align: center; padding: 4px 0 10px; border-bottom: 2px solid var(--navy); }
+.cov-addr-main { font-size: 26px; font-weight: 800; letter-spacing: -0.01em; color: #0f172a; }
+.cov-addr-meta { margin-top: 6px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+/* Facts table: fixed 5-column label/value grid. Notes get their own full
+   row. All values in the table share one size (20px) and weight (600) —
+   the money figures additionally carry the navy cov-v-lg emphasis; the
+   admin row and notes stay in the regular dark/slate value styling.
+   Labels are 12px. */
+.cov-facts { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px 14px; }
+.cov-facts .cov-k { font-size: 12px; white-space: nowrap; }
+.cov-facts .cov-v { font-size: 20px; }
+.cov-facts .cov-field-nowrap .cov-v { white-space: nowrap; }
+.cov-field-full { grid-column: 1 / -1; }
+.cov-facts .cov-field-full .cov-v { font-size: 15px; font-weight: 400; line-height: 1.5; color: #475569; white-space: pre-wrap; }
+/* The parcel photo is a direct child of the cover column with flex: 1 (from
+   .cov-photo), so it absorbs all leftover space — roughly half the page. */
+.cov-inner-tf .cov-photo img { object-fit: cover; }
+/* The Transfer cover sheet gets a definite height (like the subject page's
+   .sheet-fixed) so the flex column and the photo's flex: 1 resolve and the
+   image runs to the footer. Print overrides with height: auto !important. */
+.sheet.sheet-cover { height: 1056px; }
+
 
 /* Subject sheet: a stack of the same unified section boxes as the cover. The
    boxes keep their content size; the last box (the parcel map) grows to absorb
@@ -2011,7 +2042,8 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
   .sheet .img-cell, .sheet .kv, .sheet .st-facts, .sheet .st-table,
   .sheet .cov-photos, .sheet .tr-photo, .sheet .cov-photo,
   .sheet .subj-summary, .sheet .sales-correlated,
-  .sheet .pf-callout, .sheet .pf-cards, .sheet .pf-banner {
+  .sheet .pf-callout, .sheet .pf-cards, .sheet .pf-banner,
+  .sheet .cov-addr, .sheet .cov-facts {
     page-break-inside: avoid;
     break-inside: avoid;
   }
