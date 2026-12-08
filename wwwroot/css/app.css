@@ -1982,6 +1982,14 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
   /* The body clips on screen (fixed 1056px sheet); in print let it grow so
      tall content isn't cut off at the bottom of the page. */
   .sheet-body { overflow: visible !important; }
+  /* Print-only: tighten the sales comparison grid so even a worst-case
+     (~34-row) grid fits exactly one letter page. The on-screen preview keeps
+     its roomier spacing — this only applies when printing / exporting to PDF. */
+  .sales-grid { font-size: 12px; }
+  .sales-grid thead th { padding: 4px 8px; font-size: 12px; }
+  .sales-grid td { padding: 2px 8px; font-size: 12px; }
+  .sales-grid td.row-label { font-size: 12px; }
+  .sales-grid tr.section-row td { padding: 3px 8px; font-size: 12px; }
   /* --- inputs become clean static text underlined by a thin solid rule --- */
   .inp, .numwrap input, .w-input, .final-field input,
   .cb-date, .landing-date, .cover-setup .cs-date, .tb-d-input {

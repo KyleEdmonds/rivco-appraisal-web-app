@@ -605,63 +605,13 @@ function googleImagesBtn(getAddr, getCity) {
   return btn;
 }
 
-function subjectPhotosPanel() {
-  const d = state.data;
-  const p = d.property;
-  const apn = String(p.apn || '').trim();
-  if (!Array.isArray(p.subjectPhotos)) p.subjectPhotos = [];
-
-  const wrap = el('div', { class: 'img-panel' });
-  const grid = el('div', { class: 'img-panel-grid' });
-  const modeBtns = el('div', { class: 'img-panel-modes' });
-
-  const reRender = () => {
-    grid.replaceChildren();
-    p.subjectPhotos.forEach((ph, i) => {
-      const url = resolvePhotoUrl(d, ph);
-      const cell = el('div', { class: 'img-thumb' });
-      cell.append(url
-        ? photoImg(url, `Subject photo ${i + 1}`)
-        : el('div', { class: 'img-thumb-ph' }, 'Photo'));
-      const rm = el('button', { class: 'btn tiny danger img-thumb-rm' }, 'Remove');
-      rm.onclick = () => { p.subjectPhotos.splice(i, 1); markDirty(); refreshComputed(); reRender(); };
-      cell.append(rm);
-      grid.append(cell);
-    });
-    const add = el('div', { class: 'img-thumb img-thumb-add' },
-      el('div', { class: 'img-thumb-add-inner' },
-        el('div', { class: 'img-thumb-add-plus' }, '+'),
-        el('div', { class: 'img-thumb-add-label' }, 'Add photo'),
-      ),
-    );
-    add.onclick = () => fileInput.click();
-    grid.append(add);
-  };
-
-  const addPhoto = (photo) => {
-    p.subjectPhotos.push(photo);
-    markDirty(); refreshComputed(); reRender();
-  };
-
-  const uploadFile = (f) => {
-    if (!f || !f.type || !f.type.startsWith('image/')) return;
-    if (!apn) { toast('Set an APN first', true); return; }
-    readPendingPhoto(f, (photo) => addPhoto(photo));
-  };
-
-  const fileInput = el('input', { type: 'file', accept: 'image/*', multiple: true });
-  fileInput.style.display = 'none';
-  const uploadBtn = el('button', { class: 'btn tiny img-mode-btn' }, '📷 Upload');
-  uploadBtn.onclick = () => fileInput.click();
-  fileInput.onchange = () => {
-    for (const f of fileInput.files) uploadFile(f);
-    fileInput.value = '';
-  };
-
-  // Paste an image from the clipboard (e.g. a screenshot) and upload it.
-  // On 127.0.0.1 the browser grants clipboard access silently, so this is
-  // a true one-click paste. Fallback with no permission: click the button,
-  // then press Ctrl+V (the button is a paste target).
+// Build a "📋 Clipboard" paste button wired to uploadFile(f). Shared by the
+// Subject Photos panel and each Comparable's photos panel so both offer the
+// same one-click clipboard paste. On 127.0.0.1 the browser grants clipboard
+// access silently, so this is a true one-click paste; with no permission it
+// falls back to "click the button, then press Ctrl+V" (the button is a paste
+// target). `uploadFile` adds the pasted image to the right photo list.
+function clipboardPasteBtn(uploadFile) {
   const pasteBtn = el('button', { class: 'btn tiny img-mode-btn', title: 'Paste an image from the clipboard' }, '📋 Clipboard');
   const doClipboardPaste = async () => {
     const items = await navigator.clipboard.read();
@@ -719,6 +669,64 @@ function subjectPhotosPanel() {
       }
     }
   });
+  return pasteBtn;
+}
+
+function subjectPhotosPanel() {
+  const d = state.data;
+  const p = d.property;
+  const apn = String(p.apn || '').trim();
+  if (!Array.isArray(p.subjectPhotos)) p.subjectPhotos = [];
+
+  const wrap = el('div', { class: 'img-panel' });
+  const grid = el('div', { class: 'img-panel-grid' });
+  const modeBtns = el('div', { class: 'img-panel-modes' });
+
+  const reRender = () => {
+    grid.replaceChildren();
+    p.subjectPhotos.forEach((ph, i) => {
+      const url = resolvePhotoUrl(d, ph);
+      const cell = el('div', { class: 'img-thumb' });
+      cell.append(url
+        ? photoImg(url, `Subject photo ${i + 1}`)
+        : el('div', { class: 'img-thumb-ph' }, 'Photo'));
+      const rm = el('button', { class: 'btn tiny danger img-thumb-rm' }, 'Remove');
+      rm.onclick = () => { p.subjectPhotos.splice(i, 1); markDirty(); refreshComputed(); reRender(); };
+      cell.append(rm);
+      grid.append(cell);
+    });
+    const add = el('div', { class: 'img-thumb img-thumb-add' },
+      el('div', { class: 'img-thumb-add-inner' },
+        el('div', { class: 'img-thumb-add-plus' }, '+'),
+        el('div', { class: 'img-thumb-add-label' }, 'Add photo'),
+      ),
+    );
+    add.onclick = () => fileInput.click();
+    grid.append(add);
+  };
+
+  const addPhoto = (photo) => {
+    p.subjectPhotos.push(photo);
+    markDirty(); refreshComputed(); reRender();
+  };
+
+  const uploadFile = (f) => {
+    if (!f || !f.type || !f.type.startsWith('image/')) return;
+    if (!apn) { toast('Set an APN first', true); return; }
+    readPendingPhoto(f, (photo) => addPhoto(photo));
+  };
+
+  const fileInput = el('input', { type: 'file', accept: 'image/*', multiple: true });
+  fileInput.style.display = 'none';
+  const uploadBtn = el('button', { class: 'btn tiny img-mode-btn' }, '📷 Upload');
+  uploadBtn.onclick = () => fileInput.click();
+  fileInput.onchange = () => {
+    for (const f of fileInput.files) uploadFile(f);
+    fileInput.value = '';
+  };
+
+  // One-click clipboard paste (shared helper; wired to this panel's uploadFile).
+  const pasteBtn = clipboardPasteBtn(uploadFile);
 
   // Add a Google Static Map image of the property's address + city as a
   // subject photo. Tagged source 'map' so it stays with the report on the
@@ -1453,7 +1461,7 @@ function compPhotosPanel(comp) {
 
   const fileInput = el('input', { type: 'file', accept: 'image/*', multiple: true });
   fileInput.style.display = 'none';
-  const uploadBtn = el('button', { class: 'btn tiny img-mode-btn' }, '📷 Upload / Paste');
+  const uploadBtn = el('button', { class: 'btn tiny img-mode-btn' }, '📷 Upload');
   uploadBtn.onclick = () => fileInput.click();
   fileInput.onchange = () => {
     for (const f of fileInput.files) uploadFile(f);
@@ -1465,7 +1473,11 @@ function compPhotosPanel(comp) {
 
   const searchBtn = googleImagesBtn(() => comp.address, () => comp.city);
 
-  modeBtns.append(gisBtn, uploadBtn, searchBtn);
+  // One-click clipboard paste (shared helper; wired to this comp's uploadFile,
+  // which adds the pasted image to comp.photos).
+  const pasteBtn = clipboardPasteBtn(uploadFile);
+
+  modeBtns.append(gisBtn, uploadBtn, pasteBtn, searchBtn);
   wrap.append(
     el('div', { class: 'img-panel-head' }, el('span', { class: 'img-panel-title' }, 'Comparable Photos'), modeBtns),
     grid,

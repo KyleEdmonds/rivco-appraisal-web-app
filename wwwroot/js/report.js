@@ -547,7 +547,7 @@ function salesSheet(d, comp) {
   const bodyRows = [
     row('Parcel #', apnLabel, comps.map((c) => c.parcel || '—')),
     row('Property Type', imp.type, comps.map((c) => c.propertyType || '—')),
-    row('Location', p.address, comps.map((c) => c.address || '—')),
+    row('Location', p.address ? titleCase(p.address) : undefined, comps.map((c) => (c.address ? titleCase(c.address) : undefined))),
     row('City', normalizeCity(p.city), comps.map((c) => normalizeCity(c.city) || '—')),
   ];
   if (!isVacant) {
@@ -1064,14 +1064,14 @@ export function renderReport() {
     const bodySheets = [
       { section: 'subject', content: portfolioSubjectSheet(agg) },
       { section: 'sales', content: salesSheet(d, comp) },
-      ...compDetailSheets(d, comp).map((c) => ({ section: 'sales', content: c })),
+      ...compDetailSheets(d, comp).map((c) => ({ section: 'sales', content: c, cls: 'sheet-fixed' })),
       { section: 'subject', content: mapSheet(d, comp) },
       { section: 'income cost reconciliation', content: approachesReconciliationSheet(d, comp) },
     ];
     const total = bodySheets.length + 1;
     root.replaceChildren(
       el('div', { class: 'sheet-scale', 'data-section': 'cover' }, sheet(1, total, pfCover)),
-      ...bodySheets.map((b, i) => el('div', { class: 'sheet-scale', 'data-section': b.section }, sheet(i + 2, total, b.content))),
+      ...bodySheets.map((b, i) => el('div', { class: 'sheet-scale', 'data-section': b.section }, sheet(i + 2, total, b.content, b.cls))),
     );
     const meta = document.querySelector('.staging-toolbar .st-meta');
     if (meta) meta.textContent = `${total} sheets · 8.5×11`;
@@ -1099,7 +1099,9 @@ export function renderReport() {
     // of the images rendering at full intrinsic size and pushing to extra pages.
     { section: 'subject', content: subjectPropertySheet(d, comp), cls: 'sheet-fixed' },
     { section: 'sales', content: salesSheet(d, comp) },
-    ...compDetailSheets(d, comp).map((c) => ({ section: 'sales', content: c })),
+    // Comp detail sheets get the same fixed-height pin as the subject sheet so
+    // their photo box (flex:1) crops to one page instead of spilling.
+    ...compDetailSheets(d, comp).map((c) => ({ section: 'sales', content: c, cls: 'sheet-fixed' })),
     { section: 'subject', content: mapSheet(d, comp) },
     { section: 'income cost reconciliation', content: approachesReconciliationSheet(d, comp) },
   ];
