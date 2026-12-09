@@ -579,6 +579,33 @@ app.MapGet("/api/staticmap", async (HttpContext ctx) =>
 });
 
 // ---------------------------------------------------------------------------
+// Google Geocoding proxy — same key/whitelist pattern as /api/staticmap. The
+// browser calls /api/geocode?address=...; this endpoint appends the key and
+// returns the first result's location (lat/lng) as JSON. Used to place
+// address-only comparable sales on the Map of Comparable Sales sheet (parcels
+// with an APN use their county geometry instead).
+// ---------------------------------------------------------------------------
+var geocodeAllowedParams = new[] { "address", "components", "region", "language" };
+
+app.MapGet("/api/geocode", async (HttpContext ctx) =>
+{
+    if (googleMapsKey.Length == 0)
+        return Results.Json(
+            new { error = "Google Maps API key not configured — set the GOOGLE_MAPS_API_KEY environment variable or GoogleMaps:ApiKey in appsettings.json" },
+            statusCode: 503);
+    var address = ctx.Request.Query["address"].ToString();
+    if (address.Length == 0) return Results.BadRequest(new { error = "address is required" });
+    var parts = new List<string> { $"address={Uri.EscapeDataString(address)}" };
+    foreach (var name in geocodeAllowedParams)
+        if (name != "address" && ctx.Request.Query.TryGetValue(name, out var v))
+            parts.Add($"{name}={Uri.EscapeDataString(v.ToString())}");
+    parts.Add($"key={Uri.EscapeDataString(googleMapsKey)}");
+    var url = "https://maps.googleapis.com/maps/api/geocode/json?" + string.Join("&", parts);
+    var json = await staticMapHttp.GetStringAsync(url);
+    return Results.Content(json, "application/json");
+});
+
+// ---------------------------------------------------------------------------
 // Rule 2 batch evaluation (county transfer file -> screened buckets +
 // auto-enrolled transfer comps). See Rule2.cs.
 // ---------------------------------------------------------------------------

@@ -251,6 +251,9 @@ const TILE = 256;
 const MAX_ZOOM = 19; // matches the interactive map's maxZoom
 const IMG_TILE_URL = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
 const LABEL_TILE_URL = 'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}';
+// Road-map layer (labels baked in) — used by the comparable-sales map for a
+// non-satellite, street-level read. Same ArcGIS tile family / CORS policy.
+const STREET_TILE_URL = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}';
 
 // Integer zoom level that makes the bounds' width fill `W` pixels (capped to
 // the interactive map's maxZoom so the imagery matches the live map).
@@ -299,7 +302,7 @@ async function drawTiles(ctx, url, xmin, ymin, xmax, ymax, W, H, z, minTx, maxTx
 // data URL. `ringsByApn` is an array of { apn, rings } (rings = [lng,lat][]).
 // A single parcel uses the default 0.4 padding and a 15px label; a clustered
 // portfolio passes a tighter padding (0.15) and labels scale with the frame.
-export async function compositeRings(ringsByApn, { padding = 0.4, baseWidth = 1200, bounds = null, points = [] } = {}) {
+export async function compositeRings(ringsByApn, { padding = 0.4, baseWidth = 1200, bounds = null, points = [], street = false } = {}) {
   const allRings = [];
   for (const { rings } of ringsByApn) allRings.push(...rings);
   // Geocoded points (address-only comps) contribute a single-point ring so the
@@ -325,13 +328,19 @@ export async function compositeRings(ringsByApn, { padding = 0.4, baseWidth = 12
   canvas.width = W; canvas.height = H;
   const ctx = canvas.getContext('2d');
   ctx.imageSmoothingQuality = 'high';
-  // Render the same ArcGIS tiles the interactive map uses (same zoom → same
-  // imagery + full-resolution street labels).
+  // Default: the same ArcGIS tiles the interactive map uses (World Imagery +
+  // World Transportation labels) so the report matches the live map. When
+  // `street` is set (comparable-sales map), draw the World Street Map road
+  // layer instead — its labels are baked in, so the separate label pass is skipped.
   const z = zoomForWidth(xmin, xmax, W);
   const [minTx, minTy] = tileXY(mercToLng(xmin), mercToLat(ymax), z);
   const [maxTx, maxTy] = tileXY(mercToLng(xmax), mercToLat(ymin), z);
-  await drawTiles(ctx, IMG_TILE_URL, xmin, ymin, xmax, ymax, W, H, z, minTx, maxTx, minTy, maxTy);
-  await drawTiles(ctx, LABEL_TILE_URL, xmin, ymin, xmax, ymax, W, H, z, minTx, maxTx, minTy, maxTy);
+  if (street) {
+    await drawTiles(ctx, STREET_TILE_URL, xmin, ymin, xmax, ymax, W, H, z, minTx, maxTx, minTy, maxTy);
+  } else {
+    await drawTiles(ctx, IMG_TILE_URL, xmin, ymin, xmax, ymax, W, H, z, minTx, maxTx, minTy, maxTy);
+    await drawTiles(ctx, LABEL_TILE_URL, xmin, ymin, xmax, ymax, W, H, z, minTx, maxTx, minTy, maxTy);
+  }
 
   const Pt = ([lng, lat]) => {
     const mx = mercX(lng), my = mercY(lat);
@@ -466,13 +475,15 @@ export async function geocodeAddress(address, city = '') {
 // without geometry (address-only comps) are geocoded and drawn as red markers.
 // `items` is an array of { apn, address, city }. Returns a PNG data URL, or
 // null when nothing resolves. Cached on the item list like compositeParcelMap.
+// `opts` (e.g. { padding, street }) is forwarded to compositeRings and folded
+// into the cache key so a different framing/layer never reuses a stale image.
 export async function compositeSalesMap(items, opts = {}) {
   const list = (items || []).filter((it) =>
     it && (String(it.apn || '').trim() || String(it.address || '').trim()));
   if (list.length === 0) return null;
   const key = 'sales|' + list
     .map((it) => `${String(it.apn || '').trim()}:${String(it.address || '').trim()}`)
-    .join('_') + '|' + (opts.baseWidth ?? 1200);
+    .join('_') + '|' + (opts.baseWidth ?? 1200) + '|' + (opts.padding ?? 0.4) + '|' + (opts.street ? 'street' : 'imagery');
   if (!opts.noCache) {
     const hit = cacheGet(key);
     if (hit) return hit;

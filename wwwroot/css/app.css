@@ -1221,7 +1221,7 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
    flexible one and absorbs the leftover space. */
 .repo-results table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 13px; }
 .repo-results th {
-  position: sticky; top: 0;
+  position: sticky; top: 0; z-index: 2;
   background: var(--navy);
   color: #fff;
   font-size: 11px;
@@ -1242,10 +1242,19 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
 .repo-results tr.selected td { background: var(--gold-soft); font-weight: 600; }
 .repo-results .num { text-align: right; font-variant-numeric: tabular-nums; }
 .repo-results .sim { text-align: right; font-variant-numeric: tabular-nums; font-weight: 700; }
-/* Fixed subject reference row: pinned to the top of the scrolling repo grid so
-   the subject's characteristics stay visible while selecting comps. */
+/* Pinned tbody: subject row + selected comps stay visible below the header while
+   candidate comps scroll. The header (th) is sticky at top:0 with z-index:2;
+   the pinned tbody sits below it at top:28px with z-index:1. */
+.repo-results tbody.pinned {
+  position: sticky;
+  top: 28px;
+  z-index: 1;
+}
+.repo-results tbody.pinned td {
+  background: var(--gold-soft);
+  font-weight: 600;
+}
 .repo-results tr.subject-row td {
-  position: sticky; top: 0; z-index: 1;
   background: var(--gold-soft);
   font-weight: 600;
   border-bottom: 2px solid var(--gold);
@@ -1344,7 +1353,7 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
 .sales-remarks b { font-weight: 600; }
 
 /* comp sub-tabs */
-.comp-subtabs { display: flex; border-bottom: 1px solid var(--border-soft); }
+.comp-subtabs { display: flex; border-bottom: 1px solid var(--border-soft); overflow-x: auto; overflow-y: visible; }
 .comp-subtabs button {
   padding: 7px 14px;
   font-size: 13px;
@@ -1354,6 +1363,8 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
   background: var(--bg);
   color: #475569;
   cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .comp-subtabs button:last-child { border-right: 0; }
 .comp-subtabs button:hover { background: #e2e8f0; }
@@ -1527,6 +1538,21 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
 .report-table tfoot td { font-weight: 700; background: var(--bg); }
 .notes, .narrative { font-size: 11px; color: #475569; margin-top: 8px; line-height: 1.5; }
 
+/* Income capitalization sheet (packet page 11): narrative paragraphs over a
+   bordered reconstructed operating statement, then the truncated market-value
+   conclusion line. Deduction rows print red; subtotal/total rows are bold. */
+.income-narrative { font-size: 12px; line-height: 1.5; color: var(--ink-2); margin: 0 0 10px; }
+.income-stmt { width: 100%; border-collapse: collapse; border: 1px solid var(--navy-dark); margin-top: 6px; }
+.income-stmt td { padding: 7px 12px; border-bottom: 1px solid var(--line-strong); font-size: 12.5px; color: var(--ink); }
+.income-stmt tr:last-child td { border-bottom: 0; }
+.income-stmt td:nth-child(2), .income-stmt td:nth-child(3) { text-align: right; white-space: nowrap; color: var(--ink-3); font-size: 11.5px; }
+.income-stmt td:last-child { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.income-stmt tr.deduct td { color: var(--danger); }
+.income-stmt tr.strong td { font-weight: 700; }
+.income-stmt tr.spacer td { padding: 3px 12px; }
+.income-conclusion { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-top: 14px; font-size: 13px; font-weight: 700; color: var(--ink); }
+.income-conclusion-value { white-space: nowrap; font-variant-numeric: tabular-nums; }
+
 /* --- cover sheets (case-specific, mirror the county PDF covers) --- */
 .cover { padding: 0; }
 .cover-inner { display: flex; flex-direction: column; height: 100%; box-sizing: border-box; padding: 36px 44px; }
@@ -1614,8 +1640,10 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
 .cov-v { font-size: 16px; font-weight: 600; color: #0f172a; font-variant-numeric: tabular-nums; }
 /* Notes body. */
 .cov-notes { font-size: 13px; line-height: 1.6; color: #475569; white-space: pre-wrap; }
-/* Fixed 4-column grid (hero valuation band headline figures). */
-.cov-grid-4 { grid-template-columns: repeat(4, 1fr); }
+/* Identification grid (subject + comp detail boxes): fixed 120px first column
+   for the APN/parcel number (never wraps), wide second column for the address
+   so it stays on one line, then two even columns for the remaining fields. */
+.cov-grid-id { grid-template-columns: 120px 1.4fr 1fr 1fr; }
 /* Parcel photo — full-width, navy header. Grows to fill the leftover vertical
    space so the cover always fits one page; the image is contained (no crop). */
 .cov-photo { flex: 1 1 auto; min-height: 0; border: 1px solid var(--navy); background: #fff; display: flex; flex-direction: column; }
@@ -2064,6 +2092,7 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
   .sheet .img-cell, .sheet .kv, .sheet .st-facts, .sheet .st-table,
   .sheet .cov-photos, .sheet .tr-photo, .sheet .cov-photo,
   .sheet .subj-summary, .sheet .sales-correlated,
+  .sheet .income-stmt, .sheet .income-conclusion,
   .sheet .pf-callout, .sheet .pf-cards, .sheet .pf-banner,
   .sheet .cov-addr, .sheet .cov-facts {
     page-break-inside: avoid;

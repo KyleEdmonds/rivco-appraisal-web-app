@@ -6,7 +6,7 @@ import {
   el, toast, state, markDirty, computeAppraisal, hasCostData, hasIncomeData,
   fmtCurrency, fmtCurrencyRounded, fmtNumber, fmtPct, fmtAcresNum, fmtDateMDY, normalizeCity, titleCase, api,
   getLocalComps, clearLocalComps, importLocalComps, scheduleAutosave,
-  resolveCoverPhotoUrl, resolvePhotoUrl, resolveCompPhotoUrl, photoImg, rankCompsBySimilarity,
+  resolveCoverPhotoUrl, resolvePhotoUrl, resolveCompPhotoUrl, photoImg, rankCompsBySimilarity, defaultLocationAdjustment,
   isPortfolio, selectParcel, addParcel, removeParcel, computePortfolioAggregate,
   setCustomMapView, clearCustomMapView, effectiveAge,
 } from './core.js';
@@ -917,7 +917,13 @@ function toComparableSale(record) {
     clearHeight: record.clearHeight || 0, zoning: record.zoning || '',
     propertyType: record.propertyType || '',
   });
-  for (const [key] of ADJ_FIELDS) c[key] = record[key] || 0;
+  // Pre-populate default location adjustment based on city rank hierarchy.
+  const defaultAdj = defaultLocationAdjustment(state.data, record);
+  c.adjLocation = defaultAdj;
+  // Copy any other adjustment fields from the record (if present).
+  for (const [key] of ADJ_FIELDS) {
+    if (key !== 'adjLocation') c[key] = record[key] || 0;
+  }
   return c;
 }
 
@@ -1234,27 +1240,45 @@ function renderRepoResults() {
     el('td', {}, el('span', { class: 'subject-badge' }, 'SUBJECT')),
   ) : null;
 
-  const body = el('tbody', {}, subjectRow, rows.map((r) => {
-    const isSelected = selectedApns.has(r.apn);
-    const tr = el('tr', { class: isSelected ? 'selected' : '' },
-      el('td', { class: 'sim' }, r.__sim > 0 ? `${Math.round(r.__sim)}%` : '—'),
-      el('td', {}, r.apn || '—'),
-      el('td', { title: titleCase(r.address) || '' }, titleCase(r.address) || '—'),
-      el('td', {}, normalizeCity(r.city) || '—'),
-      el('td', {}, r.propertyType || '—'),
-      el('td', {}, r.saleDate ? fmtDateMDY(r.saleDate) : '—'),
-      el('td', { class: 'num' }, r.price > 0 ? fmtCurrency(r.price) : '—'),
-      el('td', { class: 'num' }, repoPSF(r) > 0 ? repoPSF(r).toFixed(2) : '—'),
-      el('td', { class: 'num' }, r.buildingArea > 0 ? fmtNumber(r.buildingArea) : '—'),
-      el('td', { class: 'num' }, repoYearBuilt(r) > 0 ? String(repoYearBuilt(r)) : '—'),
-      el('td', {}, isSelected
-        ? el('button', { class: 'btn tiny danger', onclick: () => removeRepoComp(r.apn) }, 'Remove')
-        : el('button', { class: 'btn tiny', onclick: () => addRepoComp(r) }, '+ Add')),
-    );
-    return tr;
-  }));
+  // Separate selected comps from candidates so they stay pinned under the subject row
+  const selectedRows = [];
+  const candidateRows = [];
+  rows.forEach((r) => {
+    if (selectedApns.has(r.apn)) {
+      selectedRows.push(r);
+    } else {
+      candidateRows.push(r);
+    }
+  });
 
-  box.replaceChildren(el('table', {}, el('thead', {}, header), body));
+  const makeRow = (r, isSelected) => el('tr', { class: isSelected ? 'selected' : '' },
+    el('td', { class: 'sim' }, r.__sim > 0 ? `${Math.round(r.__sim)}%` : '—'),
+    el('td', {}, r.apn || '—'),
+    el('td', { title: titleCase(r.address) || '' }, titleCase(r.address) || '—'),
+    el('td', {}, normalizeCity(r.city) || '—'),
+    el('td', {}, r.propertyType || '—'),
+    el('td', {}, r.saleDate ? fmtDateMDY(r.saleDate) : '—'),
+    el('td', { class: 'num' }, r.price > 0 ? fmtCurrency(r.price) : '—'),
+    el('td', { class: 'num' }, repoPSF(r) > 0 ? repoPSF(r).toFixed(2) : '—'),
+    el('td', { class: 'num' }, r.buildingArea > 0 ? fmtNumber(r.buildingArea) : '—'),
+    el('td', { class: 'num' }, repoYearBuilt(r) > 0 ? String(repoYearBuilt(r)) : '—'),
+    el('td', {}, isSelected
+      ? el('button', { class: 'btn tiny danger', onclick: () => removeRepoComp(r.apn) }, 'Remove')
+      : el('button', { class: 'btn tiny', onclick: () => addRepoComp(r) }, '+ Add')),
+  );
+
+  // Pinned tbody: subject row + selected comps (always visible, not affected by sort/filter)
+  const pinnedBody = el('tbody', { class: 'pinned' },
+    subjectRow,
+    ...selectedRows.map((r) => makeRow(r, true)),
+  );
+
+  // Scrollable tbody: candidate comps (sorted/filtered as usual)
+  const candidateBody = el('tbody', {},
+    ...candidateRows.map((r) => makeRow(r, false)),
+  );
+
+  box.replaceChildren(el('table', {}, el('thead', {}, header), pinnedBody, candidateBody));
 }
 
 function addRepoComp(r) {
@@ -1589,11 +1613,11 @@ function salesTab() {
         ),
         el('div', { class: 'repo-filter' },
           el('label', {}, 'From'),
-          el('input', { type: 'text', placeholder: 'Date', value: repoMinDate, oninput: (e) => { repoMinDate = e.target.value; renderRepoResults(); } }),
+          el('input', { type: 'date', placeholder: 'Date', value: repoMinDate, oninput: (e) => { repoMinDate = e.target.value; renderRepoResults(); } }),
         ),
         el('div', { class: 'repo-filter' },
           el('label', {}, 'To'),
-          el('input', { type: 'text', placeholder: 'Date', value: repoMaxDate, oninput: (e) => { repoMaxDate = e.target.value; renderRepoResults(); } }),
+          el('input', { type: 'date', placeholder: 'Date', value: repoMaxDate, oninput: (e) => { repoMaxDate = e.target.value; renderRepoResults(); } }),
         ),
       ),
       el('div', { class: 'repo-actions' },
@@ -1965,12 +1989,10 @@ function coverTab() {
     }, value[0].toUpperCase() + value.slice(1))),
   );
 
-  const sections = [
-    coverSetupBar(caseSeg),
-    coverPhotoPanel(),
-  ];
+  const sections = [coverSetupBar(caseSeg)];
 
-  // Transfer/appeal details — live on the case-specific cover page below.
+  // Case-specific details are pushed by the branches below; the cover photo
+  // panel is appended last so the details sit above it.
   const detailsFields = [
     el('div', { class: 'field-grid c3' },
       textField('Transfer Document #', 'property.transferDocumentNumber', { placeholder: 'e.g. 2026-SR00015' }),
@@ -2080,6 +2102,8 @@ function coverTab() {
       ),
     );
   }
+  // Cover photo / satellite map — appended last, below the case details.
+  sections.push(coverPhotoPanel());
   return sections;
 }
 

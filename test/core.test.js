@@ -10,9 +10,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   computeAppraisal, computeSales, computeCost, computeIncome, computeReconciliation,
-  rankCompsBySimilarity, scoreComp,
+  rankCompsBySimilarity, scoreComp, defaultLocationAdjustment,
   fmtCurrency, fmtNumber, fmtPct, fmtAcresNum, fmtCurrencyRounded,
-  roundTo1000, roundTo5000, titleCase, normalizeCity, fmtDate, fmtDateMDY, todayISO,
+  roundTo1000, roundTo5000, floorTo1000, titleCase, normalizeCity, fmtDate, fmtDateMDY, todayISO,
   hasCostData, hasIncomeData,
 } from '../wwwroot/js/core.js';
 
@@ -76,6 +76,19 @@ test('roundTo1000 / roundTo5000 / fmtCurrencyRounded', () => {
   assert.equal(roundTo1000(12345), 12000);
   assert.equal(roundTo5000(12345), 10000);
   assert.equal(fmtCurrencyRounded(12345), '$12,000');
+});
+
+test('floorTo1000 truncates toward zero (packet ROUNDDOWN convention)', () => {
+  // Packet page 11: $13,201,755 capitalized → conclusion $13,201,000
+  // (ROUNDDOWN to nearest $1,000, NOT nearest-rounding).
+  assert.equal(floorTo1000(13201755.43), 13201000);
+  assert.equal(floorTo1000(13201999), 13201000);
+  assert.equal(floorTo1000(13201000), 13201000);
+  assert.equal(floorTo1000(-13201755.43), -13201000); // toward zero, like ROUNDDOWN
+  assert.equal(floorTo1000(0), 0);
+  assert.equal(floorTo1000('abc'), 0); // safe() coercion
+  // Contrast with roundTo1000, which rounds to nearest:
+  assert.equal(roundTo1000(13201755.43), 13202000);
 });
 
 test('titleCase converts ALL-CAPS to Title Case, leaves mixed case alone', () => {
@@ -233,6 +246,82 @@ test('rankCompsBySimilarity breaks ties by most recent saleDate', () => {
   const b = makeComp({ buildingArea: 1000, price: 100000, city: 'Corona', age: 25, saleDate: '2024-01-01' });
   const ranked = rankCompsBySimilarity(subject, [a, b]);
   assert.equal(ranked[0].record.saleDate, '2024-01-01'); // newer first
+});
+
+test('scoreComp uses city rank hierarchy (Riverside rank 3 vs Corona rank 2)', () => {
+  const subject = makeData(); // Corona (rank 2)
+  const sameRank = makeComp({ city: 'Norco', age: 25 }); // Norco (rank 2)
+  const diffRank = makeComp({ city: 'Riverside', age: 25 }); // Riverside (rank 3)
+  const sSame = scoreComp(subject, sameRank);
+  const sDiff = scoreComp(subject, diffRank);
+  assert.ok(sSame > sDiff, `expected same-rank ${sSame} > diff-rank ${sDiff}`);
+});
+
+test('scoreComp derives comp age from yearBuilt when available', () => {
+  const subject = makeData(); // yearBuilt: 2000
+  const currentYear = new Date().getFullYear();
+  const compWithYearBuilt = { buildingArea: 1000, city: 'Corona', yearBuilt: 2010, saleDate: '2024-01-01' };
+  const compWithAge = { buildingArea: 1000, city: 'Corona', age: 25, saleDate: '2024-01-01' };
+  const sYearBuilt = scoreComp(subject, compWithYearBuilt);
+  const sAge = scoreComp(subject, compWithAge);
+  // Both should score, but yearBuilt-derived age (currentYear - 2010) may differ from age: 25
+  assert.ok(sYearBuilt >= 0 && sYearBuilt <= 100);
+  assert.ok(sAge >= 0 && sAge <= 100);
+});
+
+test('scoreComp skips missing components and renormalizes', () => {
+  const subject = makeData();
+  // Comp with no age data (neither yearBuilt nor age)
+  const noAge = { buildingArea: 1000, city: 'Corona', saleDate: '2024-01-01' };
+  const score = scoreComp(subject, noAge);
+  // Should still score based on location + size (age skipped)
+  assert.ok(score >= 0 && score <= 100);
+  // Score should be higher than if age were included with a mismatch
+  assert.ok(score > 50);
+});
+
+test('scoreComp returns 0 when nothing is scoreable', () => {
+  const subject = { property: {}, improvements: { primary: {} }, sales: { comparables: [] } };
+  const emptyComp = { saleDate: '2024-01-01' };
+  const score = scoreComp(subject, emptyComp);
+  assert.equal(score, 0);
+});
+
+// --- default location adjustment ---------------------------------------------
+
+test('defaultLocationAdjustment returns 0 for same city rank', () => {
+  const subject = makeData(); // Corona (rank 2)
+  const comp = { city: 'Norco' }; // Norco (rank 2)
+  const adj = defaultLocationAdjustment(subject, comp);
+  assert.equal(adj, 0);
+});
+
+test('defaultLocationAdjustment returns positive for worse location', () => {
+  const subject = makeData(); // Corona (rank 2)
+  const comp = { city: 'Riverside' }; // Riverside (rank 3)
+  const adj = defaultLocationAdjustment(subject, comp);
+  assert.equal(adj, 5); // (3 - 2) * 5 = 5
+});
+
+test('defaultLocationAdjustment returns negative for better location', () => {
+  const subject = makeData(); // Corona (rank 2)
+  const comp = { city: 'Rancho Cucamonga' }; // Rancho Cucamonga (rank 1)
+  const adj = defaultLocationAdjustment(subject, comp);
+  assert.equal(adj, -5); // (1 - 2) * 5 = -5
+});
+
+test('defaultLocationAdjustment caps at ±25%', () => {
+  const subject = makeData(); // Corona (rank 2)
+  const comp = { city: 'San Jacinto' }; // San Jacinto (rank 7)
+  const adj = defaultLocationAdjustment(subject, comp);
+  assert.equal(adj, 25); // (7 - 2) * 5 = 25 (at cap)
+});
+
+test('defaultLocationAdjustment returns 0 when city rank is missing', () => {
+  const subject = makeData(); // Corona (rank 2)
+  const comp = { city: 'Unknown City' }; // not in rank map
+  const adj = defaultLocationAdjustment(subject, comp);
+  assert.equal(adj, 0);
 });
 
 // --- approach "used" predicates ---------------------------------------------

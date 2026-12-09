@@ -4,7 +4,7 @@
 import {
   el, refreshTopBar, state, computeAppraisal, hasCostData, hasIncomeData,
   fmtCurrency, fmtCurrencyRounded, fmtNumber, fmtPct, fmtAcresNum, titleCase, normalizeCity, fmtDate, todayISO,
-  generateReconciliationNarrative,
+  floorTo1000, generateReconciliationNarrative,
   resolveSubjectPhotoUrls, resolveCoverPhotoUrl, resolveCompPhotoUrls, photoImg,
   computePortfolioAggregate, reportMode, effectiveAge,
 } from './core.js';
@@ -110,8 +110,8 @@ function covBox(title, body) {
     el('div', { class: 'cov-body' }, body),
   );
 }
-function covGrid(fields) {
-  return el('div', { class: 'cov-grid' }, ...fields);
+function covGrid(fields, cls) {
+  return el('div', { class: cls ? `cov-grid ${cls}` : 'cov-grid' }, ...fields);
 }
 
 // Vacant land has no building, so building-related fields (building area,
@@ -234,7 +234,7 @@ function generalCover(d, total) {
   const grid = covGrid;
 
   const propertyId = box('Property Identification', grid([
-    field('APN', p.apn),
+    field('APN', formatApn(p.apn)),
     field('Situs', titleCase(p.address)),
     field('City', normalizeCity(p.city)),
     field('Property Type', d.improvements.primary.type),
@@ -493,8 +493,8 @@ function salesSheet(d, comp) {
       .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
     : [];
   const apnLabel = isPf
-    ? (pfApns.length > 1 ? `${pfApns[0]} – ${pfApns[pfApns.length - 1]}` : (pfApns[0] || p.apn))
-    : p.apn;
+    ? (pfApns.length > 1 ? `${formatApn(pfApns[0])} – ${formatApn(pfApns[pfApns.length - 1])}` : (formatApn(pfApns[0]) || formatApn(p.apn)))
+    : formatApn(p.apn);
 
   const subjectSF = isPf ? agg.totalSqft : (imp.grossFloorArea || 0);
   const subjectSiteSqFt = isPf ? agg.totalSiteSqFt : (land.siteAreaSqFt || 0);
@@ -540,7 +540,7 @@ function salesSheet(d, comp) {
   // (Year Built, Age, Quality, Condition, Building Area, Land to Bldg. Ratio)
   // and prices on land area instead of building area.
   const bodyRows = [
-    row('Parcel #', apnLabel, comps.map((c) => c.parcel || '—')),
+    row('Parcel #', apnLabel, comps.map((c) => formatApn(c.parcel) || '—')),
     row('Property Type', imp.type, comps.map((c) => c.propertyType || '—')),
     row('Location', p.address ? titleCase(p.address) : undefined, comps.map((c) => (c.address ? titleCase(c.address) : undefined))),
     row('City', normalizeCity(p.city), comps.map((c) => normalizeCity(c.city) || '—')),
@@ -657,10 +657,12 @@ function salesSheet(d, comp) {
   );
 }
 
-// --- combined approaches + reconciliation page --------------------------------
-// Mirrors the workflows project's IncomeReconciliationSheet: income, cost, and
-// reconciliation share a single page. Each section carries a data-anchor so
-// the left-pane tabs can scroll the preview to that section of the page.
+// --- combined cost + reconciliation page --------------------------------------
+// Mirrors the workflows project's IncomeReconciliationSheet: cost and
+// reconciliation share a single page (income moved to its own sheet —
+// incomeCapitalizationSheet — to mirror the packet's standalone income page).
+// Each section carries a data-anchor so the left-pane tabs can scroll the
+// preview to that section of the page.
 // Schedule rows: "Less:" lines are indented and red, zero deductions are
 // omitted, and each approach's final value is a navy bar.
 function schedLine(label, value, opts = {}) {
@@ -676,30 +678,54 @@ function schedValueBar(label, value) {
   );
 }
 
+// Income approach — rebuilt to mirror page 11 of the assessor packet:
+// narrative paragraphs, a bordered reconstructed operating statement
+// (label | basis | @ rate | amount), and the truncated market-value
+// conclusion line. The math itself is unchanged — computeIncome already
+// reproduces the packet's numbers (PGI = GFA × $/SF/mo × 12; V&C = % of
+// PGI; expenses = % of EGI; value = NOI ÷ cap rate). The conclusion line
+// truncates to the nearest $1,000 (packet ROUNDDOWN convention).
 function incomeSection(d, comp) {
   const i = comp.income;
+  const inc = d.income;
   const gfa = d.improvements.primary.grossFloorArea;
-  const grossLease = d.income.rentType === 'MG' || d.income.rentType === 'FSG';
-  const rows = [
-    ['Rent Type', d.income.rentType],
-    ['PGI Rate ($/SF/mo)', `$${Number(d.income.pgiPerSf || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`],
-    gfa > 0 ? ['Gross Floor Area', `${fmtNumber(gfa)} SF`] : null,
-    ['Total Potential Gross Income', fmtCurrency(i.totalPgi)],
-    i.vcLoss > 0 ? [`Less: Vacancy & Collection (${fmtPct(d.income.vcPct)})`, `(${fmtCurrency(i.vcLoss)})`, { indent: true, neg: true }] : null,
-    ['Effective Gross Income', fmtCurrency(i.effectiveGrossIncome)],
-    i.operatingExpenses > 0 ? [`Less: Operating Expenses (${fmtPct(d.income.operatingExpensePct)})`, `(${fmtCurrency(i.operatingExpenses)})`, { indent: true, neg: true }] : null,
-    grossLease && i.propertyTaxes > 0 ? [`Less: Property Taxes (${fmtPct(d.income.taxRate)})`, `(${fmtCurrency(i.propertyTaxes)})`, { indent: true, neg: true }] : null,
-    ['Net Operating Income', fmtCurrency(i.netOperatingIncome)],
-    ['Overall Rate', fmtPct(i.overallRate)],
-    ['Capitalization Rate', fmtPct(d.income.capRate)],
+  const grossLease = inc.rentType === 'MG' || inc.rentType === 'FSG';
+  const basis = inc.rentType === 'MG' ? 'modified gross'
+    : inc.rentType === 'FSG' ? 'full-service gross' : 'NNN';
+  const rate = `$${Number(inc.pgiPerSf || 0).toFixed(2)}`;
+  // "as of the … effective date" phrase — omitted entirely when no effective
+  // date is set (fmtDate would otherwise render an em dash mid-sentence).
+  const effPhrase = d.property.effectiveDate
+    ? ` as of the ${fmtDate(d.property.effectiveDate)} effective date` : '';
+  const narrative = [
+    `Market rent for the subject property was developed from the rental comparables presented in this report${effPhrase}.`,
+    `After adjustment for time, age, condition, and location, the indicated market rent is ${rate} per square foot per month on a ${basis} basis.`,
+    `Vacancy and collection losses are estimated at ${fmtPct(inc.vcPct)} of potential gross income; operating expenses are estimated at ${fmtPct(inc.operatingExpensePct)} of effective gross income.`,
+    `The overall capitalization rate is derived from comparable sales and market evidence; the indicated OAR is ${fmtPct(inc.capRate)}.`,
+    'The reconstructed operating statement below summarizes the income capitalization analysis.',
+  ];
+  const row = (cells, cls) => el('tr', cls ? { class: cls } : {},
+    cells.map((c) => el('td', {}, c)));
+  const stmt = [
+    row(['Potential Gross Income', gfa > 0 ? `${fmtNumber(gfa)} sf` : '', `@ ${rate} /sf/mo`, fmtCurrency(i.totalPgi)]),
+    i.vcLoss > 0 ? row(['Less Vacancy & Collection Losses', '', `@ ${fmtPct(inc.vcPct)}`, fmtCurrency(i.vcLoss)], 'deduct') : null,
+    row(['Effective Gross Income', '', '', fmtCurrency(i.effectiveGrossIncome)], 'strong'),
+    i.operatingExpenses > 0 ? row(['Less Expenses', '', `@ ${fmtPct(inc.operatingExpensePct)}`, fmtCurrency(i.operatingExpenses)], 'deduct') : null,
+    grossLease && i.propertyTaxes > 0 ? row(['Less Property Taxes', '', `@ ${fmtPct(inc.taxRate)}`, fmtCurrency(i.propertyTaxes)], 'deduct') : null,
+    row(['Net Operating Income', '', '', fmtCurrency(i.netOperatingIncome)], 'strong'),
+    row(['Capitalized', '', `@ ${fmtPct(inc.capRate)}`, fmtCurrency(i.valueByIncome)]),
+    row(['', '', '', ''], 'spacer'),
+    row(['Capitalized Value', '', '', fmtCurrency(i.valueByIncome)], 'strong'),
   ].filter(Boolean);
   return el('div', {},
-    heading('Income Approach'),
-    el('div', { class: 'sched' },
-      ...rows.map(([label, value, opts]) => schedLine(label, value, opts)),
-      schedValueBar('Value by Income Approach', fmtCurrency(i.valueByIncome)),
+    heading('Income Capitalization Approach'),
+    ...narrative.map((t) => el('p', { class: 'income-narrative' }, t)),
+    el('table', { class: 'income-stmt' }, el('tbody', {}, stmt)),
+    el('div', { class: 'income-conclusion' },
+      el('span', {}, 'Value Indicated by the Income Capitalization Approach:'),
+      el('span', { class: 'income-conclusion-value' }, fmtCurrency(floorTo1000(i.valueByIncome))),
     ),
-    d.income.incomeNotes ? el('p', { class: 'notes' }, d.income.incomeNotes) : null,
+    inc.incomeNotes ? el('p', { class: 'notes' }, inc.incomeNotes) : null,
   );
 }
 
@@ -756,16 +782,24 @@ function reconciliationSection(d, comp) {
   );
 }
 
-// One page: income (when used) + cost (when included) + reconciliation.
-// The sections stack in a flex column with a small gap so each section's
+// One page: cost (when included) + reconciliation. Income moved to its own
+// sheet (incomeCapitalizationSheet) to mirror the packet's standalone income
+// page. The sections stack in a flex column with a small gap so each section's
 // value bar is separated from the next section's heading (each section is its
 // own wrapper div, so the .sheet-h:not(:first-child) margin never applies).
 function approachesReconciliationSheet(d, comp) {
   return el('div', { class: 'approach-stack' },
-    hasIncomeData(d) ? el('div', { 'data-anchor': 'income' }, incomeSection(d, comp)) : null,
     hasCostData(d) ? el('div', { 'data-anchor': 'cost' }, costSection(d, comp)) : null,
     el('div', { 'data-anchor': 'reconciliation' }, reconciliationSection(d, comp)),
   );
+}
+
+// Standalone income capitalization sheet — mirrors page 11 of the assessor
+// packet (narrative + reconstructed operating statement + conclusion line).
+// Rendered only when income data exists; carries the 'income' data-anchor so
+// the left-pane Income tab scrolls here.
+function incomeCapitalizationSheet(d, comp) {
+  return el('div', { 'data-anchor': 'income' }, incomeSection(d, comp));
 }
 
 // --- render ------------------------------------------------------------------
@@ -785,8 +819,8 @@ function subjectPropertySheet(d) {
   // Fixed 4-column grid so the 12 fields lay out as 3 rows of 4.
   // Building-related fields are omitted for vacant land.
   const vacant = isVacantLand(b.type);
-  const subject = covBox('Subject Property', el('div', { class: 'cov-grid cov-grid-4' }, [
-    covField('APN', p.apn),
+  const subject = covBox('Subject Property', el('div', { class: 'cov-grid cov-grid-id' }, [
+    covField('APN', formatApn(p.apn)),
     covField('Address', address),
     covField('City', normalizeCity(p.city)),
     covField('Property Type', b.type),
@@ -831,7 +865,7 @@ function compDetailSheets(d) {
     // adjustment grid (including the land-to-building ratio) lives on the
     // sales comparison sheet.
     const idBox = covBox(`Comparable #${i + 1}`, covGrid([
-      covField('Parcel', c.parcel),
+      covField('Parcel', formatApn(c.parcel)),
       covField('Address', [titleCase(c.address), normalizeCity(c.city)].filter(Boolean).join(', ')),
       covField('Sale Date', fmtDate(c.saleDate)),
       covField('Sale Price', c.price > 0 ? fmtCurrency(c.price) : ''),
@@ -843,7 +877,7 @@ function compDetailSheets(d) {
       covField('Net Adjustment', `${net > 0 ? '+' : ''}${net}%`),
       covField('Unadjusted $/SF', unadjSF > 0 ? fmtCurrency(unadjSF) : ''),
       covField('Adjusted $/SF', adjSF > 0 ? fmtCurrency(adjSF) : ''),
-    ]));
+    ], 'cov-grid-id'));
 
     const photos = resolveCompPhotoUrls(c);
     const photosBox = covBox('Photos',
@@ -862,12 +896,13 @@ function compDetailSheets(d) {
   });
 }
 
-// Map of Comparable Sales: the subject + every comp composited onto satellite
-// imagery in one image (browser-side, cached). Parcels with a county APN use
-// their geometry (outline + APN label); address-only comps are geocoded through
-// /api/geocode and drawn as red markers. Auto-regenerates on every report
-// render — no manual step after comps are finalized. If nothing resolves, the
-// map is unavailable and the Locations table below still lists every parcel.
+// Map of Comparable Sales: the subject + every comp composited into one image
+// (browser-side, cached). Parcels with a county APN use their geometry (outline
+// + APN label); address-only comps are geocoded through /api/geocode and drawn
+// as red markers. Auto-regenerates on every report render — no manual step
+// after comps are finalized. If nothing resolves, the map is unavailable and
+// the Locations table below still lists every parcel. Rendered on the street
+// (road-map) tile layer with a tight extent so the parcels read close-up.
 function mapSheet(d) {
   const p = d.property;
   const comps = d.sales.comparables || [];
@@ -878,7 +913,9 @@ function mapSheet(d) {
   const img = el('div', { class: 'img-cell comp-map-cell' },
     el('div', { class: 'comp-map-loading' }, 'Compositing comparable sales map…'));
   if (items.length > 0) {
-    compositeSalesMap(items)
+    // Street tile layer + tight framing (padding 0.40 → 0.18 per side) so the
+    // subject and comps read close-up instead of as a satellite flyover.
+    compositeSalesMap(items, { padding: 0.18, street: true })
       .then((dataUrl) => {
         if (!img.isConnected) return; // re-rendered while loading
         img.replaceChildren(dataUrl
@@ -952,14 +989,14 @@ function portfolioSubjectSheet(agg) {
   const gfaOf = (p) => (p.improvements?.primary?.grossFloorArea ?? 0) +
     (p.improvements?.outbuildings ?? []).reduce((s, o) => s + (o?.grossFloorArea ?? 0), 0);
   const apns = sorted.map((p) => p.property?.apn).filter(Boolean);
-  const apnRange = apns.length > 1 ? `${apns[0]} – ${apns[apns.length - 1]}` : (apns[0] || '—');
+  const apnRange = apns.length > 1 ? `${formatApn(apns[0])} – ${formatApn(apns[apns.length - 1])}` : (formatApn(apns[0]) || '—');
   const rows = sorted.map((p, i) => {
     const pr = p.property || {};
     const b = p.improvements?.primary || {};
     const l = p.land || {};
     return [
       i + 1,
-      pr.apn || '—',
+      formatApn(pr.apn) || '—',
       [titleCase(pr.address), pr.zip].filter(Boolean).join(', ') || '—',
       normalizeCity(pr.city) || '—',
       b.type || '—',
@@ -1035,7 +1072,7 @@ function portfolioCoverView(agg) {
     el('div', { class: 'pf-cover-block' },
       heading('Portfolio Composition'),
       kv(parcels.map((p, i) => [
-        `Parcel ${i + 1} · APN ${p.property?.apn || '—'}`,
+        `Parcel ${i + 1} · APN ${formatApn(p.property?.apn) || '—'}`,
         el('span', { 'data-parcel-idx': i },
           [p.property?.address && p.property.address !== '- No Situs -' ? p.property.address : parcelIntersection(p),
            p.improvements?.primary?.type || p.land?.zoning || ''].filter(Boolean).join(' · ')),
@@ -1071,6 +1108,8 @@ export function renderReport() {
       { section: 'sales', content: salesSheet(d, comp) },
       ...compDetailSheets(d, comp).map((c) => ({ section: 'sales', content: c, cls: 'sheet-fixed' })),
       { section: 'subject', content: mapSheet(d, comp) },
+      // Standalone income page (packet page 11) when income data exists.
+      ...(hasIncomeData(d) ? [{ section: 'income', content: incomeCapitalizationSheet(d, comp) }] : []),
       { section: 'income cost reconciliation', content: approachesReconciliationSheet(d, comp) },
     ];
     const total = bodySheets.length + 1;
@@ -1108,6 +1147,8 @@ export function renderReport() {
     // their photo box (flex:1) crops to one page instead of spilling.
     ...compDetailSheets(d, comp).map((c) => ({ section: 'sales', content: c, cls: 'sheet-fixed' })),
     { section: 'subject', content: mapSheet(d, comp) },
+    // Standalone income page (packet page 11) when income data exists.
+    ...(hasIncomeData(d) ? [{ section: 'income', content: incomeCapitalizationSheet(d, comp) }] : []),
     { section: 'income cost reconciliation', content: approachesReconciliationSheet(d, comp) },
   ];
   const total = bodySheets.length + 1;

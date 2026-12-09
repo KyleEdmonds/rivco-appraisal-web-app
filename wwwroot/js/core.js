@@ -9,6 +9,53 @@ const round2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
 // Coerce to a finite number (county data arrives as strings like "1.760").
 const safe = (n) => { const v = Number(n); return Number.isFinite(v) ? v : 0; };
 
+// --- location data (ported from appraiser's Excel macros + book assignment chart) ---
+// City rank map: lower = superior location. Ported from CalculateLocationAdjustment macro.
+const CITY_RANK = {
+  'rancho cucamonga': 1, 'rancho mirage': 1,
+  'ontario': 2, 'corona': 2, 'temecula': 2, 'bloomington': 2, 'norco': 2,
+  'fontana': 3, 'palm desert': 3, 'rialto': 3, 'eastvale': 3, 'riverside': 3,
+  'moreno valley': 3, 'menifee': 3, 'san bernardino': 3,
+  'jurupa valley': 4, 'beaumont': 4, 'cathedral city': 4,
+  'victorville': 5, 'hesperia': 5, 'apple valley': 5, 'perris': 5, 'lake elsinore': 5,
+  'san jacinto': 7,
+};
+
+// Book→area map: hardcoded from the appraiser's book assignment chart.
+// Used as a fallback when city name is missing/messy.
+const BOOK_AREAS = {
+  corona: [101,102,103,107,108,109,110,111,112,113,114,116,117,118,119,120,275,277,279,281,282,283],
+  norco: [115,121,122,123,125,126,127,129,130,131,133,135,140,141,142,168,172,278,285,287,289],
+  west_riv: [132,136,138,143,145,146,147,149,150,151,153,154,155,157,162,163,185,186,269,270,271,273,274],
+  mira_loma: [144,152,156,159,160,161,164,165,166,167,169,170,171,173,174,175,177,178,179,181,182,183],
+  riv_mo_val: [246,247,249,255,256,257,258,259,260,264,266,284,291,292,294,295,296,297,300,302,303,305,307,320],
+  central_riv: [187,189,190,206,207,209,210,211,213,214,215,217,218,219,221,222,223,225,226,227,229,250,251],
+  riv_mo_val2: [191,193,230,231,233,234,235,237,238,239,241,242,243,245,252,253,254,263,267,268,272,276,280],
+  mo_val_perr: [304,308,312,316,422,423,425,426,427,429,471,473,474,475,478,479,481,482,484,485,486,487,488],
+};
+
+// Helper: get city rank from city name (normalized). Returns null if not found.
+function cityRank(city) {
+  if (!city) return null;
+  const normalized = String(city).toLowerCase().trim();
+  return CITY_RANK[normalized] ?? null;
+}
+
+// Helper: get area from APN book number. Returns null if not found.
+function areaFromBook(apn) {
+  if (!apn) return null;
+  // APN format: XXX-XXX-XXX. Extract the first part (book number).
+  const parts = String(apn).split('-');
+  if (parts.length < 3) return null;
+  const book = parseInt(parts[0], 10);
+  if (!Number.isFinite(book)) return null;
+  // Find which area contains this book number.
+  for (const [area, books] of Object.entries(BOOK_AREAS)) {
+    if (books.includes(book)) return area;
+  }
+  return null;
+}
+
 // --- shared DOM helpers ------------------------------------------------------
 // Tiny hyperscript-style element builder shared by main.js / form.js / report.js
 // (previously copy-pasted into each of those modules).
@@ -172,54 +219,101 @@ export function computeSales(data) {
   };
 }
 
-// --- comp similarity scoring (ported from src/lib/compSelection.ts) -----------
-// Weighted distance across building SF, cost/SF, age, and location. Each
-// sub-score is in [0,1] where 1 = identical; the weighted average is the
-// overall similarity. Pure and deterministic — no I/O.
+// --- comp similarity scoring (rebuilt with appraiser's location hierarchy) ---
+// Weighted distance across location, building size, and age. Each sub-score is
+// in [0,1] where 1 = identical; the weighted average is the overall similarity.
+// Pure and deterministic — no I/O. Missing-data policy: skip component and
+// renormalize denominator; score 0 if nothing is scoreable.
 
-const SIM_WEIGHTS = { sf: 0.35, costPerSf: 0.25, age: 0.20, location: 0.20 };
-const SIM_AGE_WINDOW_YEARS = 50;
+const SIM_WEIGHTS = { location: 0.40, size: 0.35, age: 0.25 };
+const SIM_AGE_WINDOW_YEARS = 30;
 
-function simRatioScore(a, b) {
-  if (a <= 0 || b <= 0) return 0;
-  return 1 - Math.abs(a - b) / Math.max(a, b);
+// Helper: get comp age from yearBuilt (preferred) or age (fallback). Returns -1 if neither.
+function compAge(comp) {
+  if (comp.yearBuilt) {
+    const currentYear = new Date().getFullYear();
+    return currentYear - comp.yearBuilt;
+  }
+  if (comp.age != null && comp.age >= 0) return comp.age;
+  return -1;
 }
-function simAgeScore(subjectAge, compAge) {
-  if (subjectAge < 0 || compAge < 0) return 0;
-  return 1 - Math.min(Math.abs(subjectAge - compAge) / SIM_AGE_WINDOW_YEARS, 1);
-}
-function simLocationScore(subjectCity, compCity) {
-  const s = (subjectCity || '').toLowerCase().trim();
-  const c = (compCity || '').toLowerCase().trim();
-  if (s && c && s === c) return 1.0;
+
+// Location score: city rank proximity + area match.
+// Rank diff 0 → 1.0, diff 1 → 0.7, diff 2 → 0.4, etc. (aligned with 5%-per-tier adjustment).
+// Area match (book→area or city→area) provides a fallback when city rank is missing.
+function simLocationScore(subject, comp) {
+  const subjRank = cityRank(subject.property?.city);
+  const compRank = cityRank(comp.city);
+  const subjArea = areaFromBook(subject.property?.apn);
+  const compArea = areaFromBook(comp.apn);
+
+  // If both have city ranks, use rank proximity.
+  if (subjRank != null && compRank != null) {
+    const rankDiff = Math.abs(subjRank - compRank);
+    return Math.max(0, 1 - rankDiff * 0.3); // diff 0→1.0, 1→0.7, 2→0.4, 3→0.1, 4+→0
+  }
+
+  // Fallback: if both have areas (from APN), check area match.
+  if (subjArea && compArea) {
+    return subjArea === compArea ? 1.0 : 0.3; // same area = 1.0, different = 0.3
+  }
+
+  // Last resort: city name match (normalized).
+  const subjCity = (subject.property?.city || '').toLowerCase().trim();
+  const compCity = (comp.city || '').toLowerCase().trim();
+  if (subjCity && compCity && subjCity === compCity) return 1.0;
+
   return 0.0;
 }
 
+// Size score: ratio-based similarity. 1 − |a−b|/max(a,b).
+function simSizeScore(a, b) {
+  if (a <= 0 || b <= 0) return null; // missing data
+  return 1 - Math.abs(a - b) / Math.max(a, b);
+}
+
+// Age score: 30-year window. 1 − min(|diff|/30, 1).
+function simAgeScore(subjectAge, compAgeVal) {
+  if (subjectAge < 0 || compAgeVal < 0) return null; // missing data
+  return 1 - Math.min(Math.abs(subjectAge - compAgeVal) / SIM_AGE_WINDOW_YEARS, 1);
+}
+
 /**
- * Score a single comp against the subject. Returns a similarity in [0, 1].
+ * Score a single comp against the subject. Returns a similarity in [0, 100].
  * `subject` is the live appraisal data; `comp` is a CompRecord (or comparable).
  */
 export function scoreComp(subject, comp) {
   const imp = subject.improvements?.primary || {};
-  const p = subject.property || {};
   const subjectSF = safe(imp.grossFloorArea);
   const compSF = safe(comp.buildingArea);
-  const subjectCostSf = subjectSF > 0 ? safe((subject.reconciliation?.finalValue || 0) / subjectSF) : 0;
-  const compCostSf = compSF > 0 ? safe(safe(comp.price) / compSF) : 0;
   const currentYear = new Date().getFullYear();
   const subjectAge = imp.yearBuilt ? currentYear - imp.yearBuilt : -1;
+  const compAgeVal = compAge(comp);
 
-  const sf = simRatioScore(subjectSF, compSF);
-  const cost = simRatioScore(subjectCostSf, compCostSf);
-  const age = simAgeScore(subjectAge, safe(comp.age));
-  const loc = simLocationScore(p.city, comp.city);
+  const loc = simLocationScore(subject, comp);
+  const size = simSizeScore(subjectSF, compSF);
+  const age = simAgeScore(subjectAge, compAgeVal);
 
   let totalWeight = 0;
   let weightedSum = 0;
-  if (subjectSF > 0) { weightedSum += sf * SIM_WEIGHTS.sf; totalWeight += SIM_WEIGHTS.sf; }
-  if (subjectCostSf > 0 && compCostSf > 0) { weightedSum += cost * SIM_WEIGHTS.costPerSf; totalWeight += SIM_WEIGHTS.costPerSf; }
-  if (subjectAge >= 0 && safe(comp.age) >= 0) { weightedSum += age * SIM_WEIGHTS.age; totalWeight += SIM_WEIGHTS.age; }
-  if (p.city) { weightedSum += loc * SIM_WEIGHTS.location; totalWeight += SIM_WEIGHTS.location; }
+
+  // Location: always scoreable (has fallback logic).
+  if (loc != null) {
+    weightedSum += loc * SIM_WEIGHTS.location;
+    totalWeight += SIM_WEIGHTS.location;
+  }
+
+  // Size: skip if either SF is missing.
+  if (size != null) {
+    weightedSum += size * SIM_WEIGHTS.size;
+    totalWeight += SIM_WEIGHTS.size;
+  }
+
+  // Age: skip if either age is missing.
+  if (age != null) {
+    weightedSum += age * SIM_WEIGHTS.age;
+    totalWeight += SIM_WEIGHTS.age;
+  }
 
   if (totalWeight === 0) return 0;
   return round2((weightedSum / totalWeight) * 100); // percent 0–100
@@ -233,6 +327,19 @@ export function rankCompsBySimilarity(subject, pool) {
   return pool
     .map((record) => ({ record, score: scoreComp(subject, record) }))
     .sort((a, b) => (b.score - a.score) || (String(b.record.saleDate || '').localeCompare(String(a.record.saleDate || ''))));
+}
+
+/**
+ * Calculate the default location adjustment for a comp based on city rank hierarchy.
+ * Formula: (compRank − subjRank) × 5%, capped at ±25%.
+ * Returns 0 if either rank is missing.
+ */
+export function defaultLocationAdjustment(subject, comp) {
+  const subjRank = cityRank(subject.property?.city);
+  const compRank = cityRank(comp.city);
+  if (subjRank == null || compRank == null) return 0;
+  const raw = (compRank - subjRank) * 5; // positive = comp is worse location
+  return Math.max(-25, Math.min(25, raw)); // cap at ±25%
 }
 
 export function computeReconciliation(data, cost, income, sales) {
@@ -331,6 +438,11 @@ export function fmtNumber(n) { return numberFmt.format(safe(n)); }
 export function fmtPct(n, digits = 1) { return `${safe(n).toFixed(digits)}%`; }
 export function roundTo1000(n) { return Math.round(safe(n) / 1000) * 1000; }
 export function roundTo5000(n) { return Math.round(safe(n) / 5000) * 5000; }
+// Assessor-packet convention (page 11 of the reference packet): the income
+// approach's market-value conclusion TRUNCATES (Excel ROUNDDOWN) to the
+// nearest $1,000 — e.g. $13,201,755 → $13,201,000 — rather than rounding to
+// nearest like roundTo1000. Truncation is toward zero, matching ROUNDDOWN.
+export function floorTo1000(n) { return Math.trunc(safe(n) / 1000) * 1000; }
 export function fmtCurrencyRounded(n) { return currencyFmt.format(roundTo1000(n)); }
 
 // Acres as a plain number with thousands separators (no unit suffix).
