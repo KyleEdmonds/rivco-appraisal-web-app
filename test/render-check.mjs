@@ -1,6 +1,6 @@
-// Render check for the report sheet structure: standalone income sheet
-// (packet page 11), cost + reconciliation combined sheet, map sheet legend,
-// and the data-anchor / data-section scroll targets the left-pane tabs use.
+// Render check for the report sheet structure: cost sheet, income +
+// reconciliation sheet, map sheet legend, and the data-anchor / data-section
+// scroll targets the left-pane tabs use.
 // Run via: npm test  (node --test picks this up as a test file).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -14,6 +14,18 @@ class E {
   append(...cs) { this.children.push(...cs.filter(Boolean)); }
   replaceChildren(...cs) { this.children = cs.filter(Boolean); }
   remove() { /* no-op in the mock DOM */ }
+  get isConnected() { return true; } // mock nodes are always "attached"
+  querySelectorAll(sel) {
+    // Minimal support for the report's async distance-row fill: only the
+    // 'td.loc-dist' selector is used (to find the distance cells to write into).
+    const m = /^td\.([\w-]+)$/.exec(sel);
+    if (!m) return [];
+    const out = [];
+    for (const n of this.walk()) {
+      if (n.nodeType === 1 && n._cls.split(/\s+/).includes(m[1])) out.push(n);
+    }
+    return out;
+  }
   get classList() {
     const self = this;
     const c = () => self._cls.split(/\s+/).filter(Boolean);
@@ -57,16 +69,31 @@ const mk = (over) => {
   d.cost = { ...d.cost, ...(over.cost || {}) };
   return d;
 };
+// Minimal comparable mirroring newComp() (form.js): every field the comp detail
+// sheet reads is present and defaulted, photos empty so no image resolution runs.
+const mkComp = (over = {}) => ({
+  id: `comp-test-${Math.random().toString(36).slice(2, 7)}`,
+  parcel: '', address: '', city: '', saleDate: '', price: 0,
+  age: 0, yearBuilt: 0, quality: '', condition: '', landArea: 0, buildingArea: 0,
+  clearHeight: 0, zoning: '', propertyType: '',
+  adjBuildingSize: 0, adjLocation: 0, adjCornerSite: 0, adjAge: 0,
+  adjQuality: 0, adjCondition: 0, adjTenantsUse: 0, adjOccupancy: 0,
+  adjLandBldgRatio: 0, adjFreeway: 0, adjMarketConditions: 0, adjConditionOfSale: 0,
+  photos: [],
+  ...over,
+});
 // Anchors carried by a given sheet-scale node (deep walk — requires the mock
 // E to have nodeType so el() keeps element children instead of stringifying).
 const anchorsOf = (s) => [...s.walk()].map((c) => c.attrs?.['data-anchor']).filter(Boolean);
+// Concatenated text of a subtree (element + text nodes), for label assertions.
+const textOf = (n) => [...n.walk()].map((c) => (c.nodeType === 3 ? c.textContent : '')).join(' ');
 
-test('report sheets: standalone income page + cost/reconciliation page + scroll targets', () => {
+test('report sheets: cost page + income/reconciliation page + scroll targets', () => {
   const scenarios = [
-    // NNN with the cost approach enabled (includeInReport) so the combined
-    // sheet's cost anchor is exercised; MG leaves cost off (the default).
+    // NNN with the cost approach enabled (includeInReport) so the cost sheet
+    // is exercised; MG leaves cost off (the default).
     { label: 'NNN all-approaches', d: mk({ cost: { includeInReport: true } }), sheets: 6, hasIncomeSheet: true },
-    { label: 'MG no-cost', d: mk({ cost: { includeInReport: false } }), sheets: 6, hasIncomeSheet: true },
+    { label: 'MG no-cost', d: mk({ cost: { includeInReport: false } }), sheets: 5, hasIncomeSheet: true },
     { label: 'no-income', d: mk({ income: { pgiPerSf: 0 } }), sheets: 5, hasIncomeSheet: false },
   ];
   for (const sc of scenarios) {
@@ -76,28 +103,89 @@ test('report sheets: standalone income page + cost/reconciliation page + scroll 
     assert.equal(sheets.length, sc.sheets, `${sc.label}: sheet count`);
 
     // Scroll targets (same resolution order as scrollToSection: data-anchor
-    // first, then the sheet-level data-section word match).
-    for (const t of ['income', 'cost', 'reconciliation', 'subject', 'cover']) {
+    // first, then the sheet-level data-section word match). The Cost tab is
+    // hidden unless the cost approach is enabled, so 'cost' is only required
+    // when cost data exists.
+    const targets = hasCostData(sc.d)
+      ? ['income', 'cost', 'reconciliation', 'subject', 'cover']
+      : ['income', 'reconciliation', 'subject', 'cover'];
+    for (const t of targets) {
       const found = !!root.qsel(`[data-anchor="${t}"]`)
         || !!root.qsel(`.sheet-scale[data-section~="${t}"]`);
       assert.ok(found, `${sc.label}: scroll target "${t}"`);
     }
 
-    // Standalone income sheet (packet page 11) present only when income data
-    // exists, and it carries the single 'income' anchor.
-    const incomeSheet = sheets.find((s) => (s.attrs['data-section'] || '') === 'income');
-    assert.equal(!!incomeSheet, sc.hasIncomeSheet, `${sc.label}: standalone income sheet presence`);
-    if (incomeSheet) assert.deepEqual(anchorsOf(incomeSheet), ['income'], `${sc.label}: income anchors`);
+    // The income + reconciliation sheet always renders (reconciliation is the
+    // report's final value page). Its section tag contains both words so the
+    // Income and Reconciliation tabs resolve a scroll target even when the
+    // income section is absent. The 'income' anchor appears iff income data
+    // exists.
+    const incSheet = sheets.find((s) => (s.attrs['data-section'] || '') === 'income reconciliation');
+    assert.ok(incSheet, `${sc.label}: income + reconciliation sheet present`);
+    assert.deepEqual(
+      anchorsOf(incSheet),
+      sc.hasIncomeSheet ? ['income', 'reconciliation'] : ['reconciliation'],
+      `${sc.label}: income sheet anchors`,
+    );
 
-    // The combined sheet keeps cost + reconciliation only — its income anchor
-    // moved to the standalone sheet. Its section tag still contains "income"
-    // so the Income tab resolves a scroll target even with no income data.
-    const combined = sheets.find((s) => (s.attrs['data-section'] || '') === 'income cost reconciliation');
-    assert.ok(combined, `${sc.label}: combined sheet present`);
-    assert.ok(!anchorsOf(combined).includes('income'), `${sc.label}: combined sheet has no income anchor`);
-    const anchors = anchorsOf(combined);
-    assert.ok(anchors.includes('reconciliation'), `${sc.label}: combined sheet keeps reconciliation anchor`);
-    // The cost anchor appears iff the cost approach is actually used.
-    assert.equal(anchors.includes('cost'), hasCostData(sc.d), `${sc.label}: cost anchor iff hasCostData`);
+    // The cost sheet (and its anchor) appears iff the cost approach is used.
+    const costSheet = sheets.find((s) => (s.attrs['data-section'] || '') === 'cost');
+    assert.equal(!!costSheet, hasCostData(sc.d), `${sc.label}: cost sheet iff hasCostData`);
+    if (costSheet) assert.deepEqual(anchorsOf(costSheet), ['cost'], `${sc.label}: cost anchors`);
   }
+});
+
+test('report sheets: each comparable detail sheet carries a comp-N scroll anchor', () => {
+  const d = mk({});
+  d.sales.comparables = [
+    mkComp({ parcel: '1141 California Ave', address: '1141 California Ave', city: 'Irvine', price: 250000, buildingArea: 2000 }),
+    mkComp({ parcel: '2420 Railroad St', address: '2420 Railroad St', city: 'Corona', price: 180000, buildingArea: 1500 }),
+  ];
+  state.data = d;
+  renderReport();
+  const sheets = [...root.children].filter((c) => c._cls.includes('sheet-scale'));
+  // Only the comp detail sheets carry a wrapper-level data-anchor (el() skips
+  // undefined attrs, so the other sheets stay anchor-free). They resolve through
+  // the same [data-anchor] lookup scrollToSection uses for the comp sub-tabs.
+  const anchored = sheets.filter((s) => s.attrs['data-anchor']);
+  assert.deepEqual(anchored.map((s) => s.attrs['data-anchor']), ['comp-0', 'comp-1'], 'comp anchors present in order');
+  for (const i of [0, 1]) {
+    assert.ok(!!root.qsel(`[data-anchor="comp-${i}"]`), `comp-${i} resolves via data-anchor`);
+  }
+});
+
+test('report sheets: Locations box spells out Subject / Comparable N with per-column thumbnails', () => {
+  const d = mk({});
+  d.property.apn = '123-456-789';
+  d.property.address = '123 Main St';
+  d.property.city = 'Riverside';
+  d.sales.comparables = [
+    mkComp({ parcel: '111', address: '111 First Ave', city: 'Riverside', price: 250000, buildingArea: 2000 }),
+    mkComp({ parcel: '222', address: '222 Second Ave', city: 'Riverside', price: 180000, buildingArea: 1500 }),
+  ];
+  state.data = d;
+  renderReport();
+  // The Locations box is the cov-box whose header reads "Locations".
+  const boxes = [...root.walk()].filter((n) => n.nodeType === 1 && n._cls.split(/\s+/).includes('cov-box'));
+  const locBox = boxes.find((b) => textOf(b).includes('Locations'));
+  assert.ok(locBox, 'Locations cov-box present');
+  const txt = textOf(locBox);
+  assert.ok(txt.includes('Subject'), 'Locations box labels the subject row');
+  assert.ok(txt.includes('Comparable 1'), 'Locations box spells out Comparable 1');
+  assert.ok(txt.includes('Comparable 2'), 'Locations box spells out Comparable 2');
+  // Each parcel column has a thumbnail cell (loc-cell-thumb) on top: with no
+  // photos it shows the "No image" placeholder, otherwise the resolved first
+  // photo from that page.
+  const thumbCells = [...locBox.walk()].filter((n) => n.nodeType === 1 && n._cls.split(/\s+/).includes('loc-cell-thumb'));
+  assert.ok(thumbCells.length === 3, 'Locations box has one thumbnail cell per column (Subject + 2 Comps)');
+  // A leading label column (loc-rowk) names every row: Photo / Parcel # /
+  // Address / Distance from Subject.
+  for (const label of ['Photo', 'Parcel #', 'Address', 'Distance from Subject']) {
+    assert.ok(txt.includes(label), `Locations box labels the "${label}" row`);
+  }
+  // The Distance from Subject row renders one cell per column (Subject + 2
+  // Comps). In this offline harness the anchors never resolve, so the async
+  // fill leaves the em-dash placeholders in place.
+  const distCells = [...locBox.walk()].filter((n) => n.nodeType === 1 && n._cls.split(/\s+/).includes('loc-dist'));
+  assert.equal(distCells.length, 3, 'Locations box has one distance cell per column');
 });

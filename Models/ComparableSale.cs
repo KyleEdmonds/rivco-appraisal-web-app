@@ -31,6 +31,13 @@ public class ComparableSale
     [JsonPropertyName("age")]
     public int Age { get; set; }
 
+    // Year built. Mirrors newComp() in form.js (which carries yearBuilt) and is
+    // read by report.js salesSheet, which prefers this value and otherwise
+    // derives it from Age. Without this mapping System.Text.Json silently drops
+    // the field on every save/reload, blanking the grid's Year Built row.
+    [JsonPropertyName("yearBuilt")]
+    public int YearBuilt { get; set; }
+
     [JsonPropertyName("quality")]
     public string Quality { get; set; } = "";
 

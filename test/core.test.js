@@ -10,7 +10,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   computeAppraisal, computeSales, computeCost, computeIncome, computeReconciliation,
-  rankCompsBySimilarity, scoreComp, defaultLocationAdjustment,
+  rankCompsBySimilarity, scoreComp, defaultLocationAdjustment, locationAdjAfterCityChange, cityRank,
+  defaultAgeAdjustment, applyMateriality, AUTOPOPULATE,
   fmtCurrency, fmtNumber, fmtPct, fmtAcresNum, fmtCurrencyRounded,
   roundTo1000, roundTo5000, floorTo1000, titleCase, normalizeCity, fmtDate, fmtDateMDY, todayISO,
   hasCostData, hasIncomeData,
@@ -179,6 +180,76 @@ test('computeSales applies net comparability adjustments', () => {
   assert.equal(r.valueBySales, 105000);
 });
 
+test('computeSales falls back to the computed correlated $/SF when subjectFinalValue is unset', () => {
+  // A legacy parcel (no subjectFinalValue key) and an explicit 0 both fall back
+  // to the computed correlated $/SF. The override only engages when > 0.
+  const comp = makeComp({ buildingArea: 1000, price: 100000 });   // 100 $/SF
+  const absent = computeSales(makeData({ sales: { comparables: [comp] } }));
+  const zero = computeSales(makeData({ sales: { comparables: [comp], subjectFinalValue: 0 } }));
+  assert.equal(absent.correlatedSF, 100);
+  assert.equal(absent.valueBySales, 100000);      // 100 $/SF * 1000 SF
+  assert.equal(zero.valueBySales, 100000);         // 0 override ⇒ computed value used
+});
+
+test('computeSales uses the appraiser subjectFinalValue as the basis when set (> 0)', () => {
+  const comp = makeComp({ buildingArea: 1000, price: 100000 });   // computed 100 $/SF
+  const r = computeSales(makeData({ sales: { comparables: [comp], subjectFinalValue: 150 } }));
+  assert.equal(r.correlatedSF, 100);              // computed value still reported
+  assert.equal(r.valueBySales, 150000);            // 150 $/SF override * 1000 SF
+});
+
+test('computeAppraisal carries the subjectFinalValue override into reconciliation', () => {
+  // The stated goal: the override replaces the sales-comparison value that feeds
+  // reconciliation. salesWeight is 100 in the fixture, so weighted = sales value.
+  const comp = makeComp({ buildingArea: 1000, price: 100000 });
+  const r = computeAppraisal(makeData({ sales: { comparables: [comp], subjectFinalValue: 150 } }));
+  assert.equal(r.sales.valueBySales, 150000);
+  assert.equal(r.reconciliation.weightedValue, 150000);
+});
+
+test('computeSales uses the appraiser finalValue (total $) as the sales-comparison value when set (> 0)', () => {
+  const comp = makeComp({ buildingArea: 1000, price: 100000 });   // computed 100 $/SF
+  const r = computeSales(makeData({ sales: { comparables: [comp], finalValue: 250000 } }));
+  assert.equal(r.correlatedSF, 100);              // computed value still reported
+  assert.equal(r.valueBySales, 250000);           // total-$ override used directly
+});
+
+test('computeSales finalValue (total $) takes precedence over subjectFinalValue ($/SF)', () => {
+  const comp = makeComp({ buildingArea: 1000, price: 100000 });
+  // Both overrides set: the total-$ finalValue wins over the $/SF subjectFinalValue.
+  const r = computeSales(makeData({ sales: { comparables: [comp], subjectFinalValue: 150, finalValue: 250000 } }));
+  assert.equal(r.valueBySales, 250000);           // total-$ override wins (not 150 × 1000)
+});
+
+test('computeSales falls back to the computed value when finalValue is unset or 0', () => {
+  const comp = makeComp({ buildingArea: 1000, price: 100000 });
+  const absent = computeSales(makeData({ sales: { comparables: [comp] } }));
+  const zero = computeSales(makeData({ sales: { comparables: [comp], finalValue: 0 } }));
+  assert.equal(absent.valueBySales, 100000);      // 100 $/SF * 1000 SF
+  assert.equal(zero.valueBySales, 100000);        // 0 override ⇒ computed value used
+});
+
+test('computeAppraisal carries the finalValue override into reconciliation', () => {
+  const comp = makeComp({ buildingArea: 1000, price: 100000 });
+  const r = computeAppraisal(makeData({ sales: { comparables: [comp], finalValue: 250000 } }));
+  assert.equal(r.sales.valueBySales, 250000);
+  assert.equal(r.reconciliation.weightedValue, 250000);
+});
+
+test('every AUTOPOPULATE entry exposes label + compute (inline Recalc button contract)', () => {
+  // form.js recalcButton() reads entry.label (title + toast) and entry.compute
+  // (the recompute fn) for every autopopulated adjustment. Pin the shape so a
+  // future entry can't ship an inline Recalc button that throws on click.
+  const keys = Object.keys(AUTOPOPULATE);
+  assert.ok(keys.length > 0, 'AUTOPOPULATE should not be empty');
+  for (const key of keys) {
+    const entry = AUTOPOPULATE[key];
+    assert.equal(typeof entry.label, 'string', `${key}.label is a string`);
+    assert.ok(entry.label.length > 0, `${key}.label is non-empty`);
+    assert.equal(typeof entry.compute, 'function', `${key}.compute is a function`);
+  }
+});
+
 test('computeReconciliation weights the approaches by their weights', () => {
   const data = makeData({ sales: { comparables: [makeComp()] } });
   const cost = computeCost(data);
@@ -259,12 +330,12 @@ test('scoreComp uses city rank hierarchy (Riverside rank 3 vs Corona rank 2)', (
 
 test('scoreComp derives comp age from yearBuilt when available', () => {
   const subject = makeData(); // yearBuilt: 2000
-  const currentYear = new Date().getFullYear();
   const compWithYearBuilt = { buildingArea: 1000, city: 'Corona', yearBuilt: 2010, saleDate: '2024-01-01' };
   const compWithAge = { buildingArea: 1000, city: 'Corona', age: 25, saleDate: '2024-01-01' };
   const sYearBuilt = scoreComp(subject, compWithYearBuilt);
   const sAge = scoreComp(subject, compWithAge);
-  // Both should score, but yearBuilt-derived age (currentYear - 2010) may differ from age: 25
+  // Both should score, but the yearBuilt-derived age (current year − 2010) may
+  // differ from age: 25.
   assert.ok(sYearBuilt >= 0 && sYearBuilt <= 100);
   assert.ok(sAge >= 0 && sAge <= 100);
 });
@@ -322,6 +393,106 @@ test('defaultLocationAdjustment returns 0 when city rank is missing', () => {
   const comp = { city: 'Unknown City' }; // not in rank map
   const adj = defaultLocationAdjustment(subject, comp);
   assert.equal(adj, 0);
+});
+
+test('defaultLocationAdjustment normalizes messy county city values', () => {
+  const subject = makeData(); // Corona (rank 2)
+  // Raw school-district values resolve to the same rank as the clean name.
+  assert.equal(defaultLocationAdjustment(subject, { city: 'CORONA NORCO USD' }), 0); // Corona vs Corona
+  assert.equal(defaultLocationAdjustment(subject, { city: 'PERRIS 2017' }), 15); // Perris (5) vs Corona (2)
+});
+
+test('cityRank resolves normalized county city values', () => {
+  assert.equal(cityRank('CORONA NORCO USD'), 2);
+  assert.equal(cityRank('PERRIS 2017'), 5);
+  assert.equal(cityRank('Corona'), 2);
+  assert.equal(cityRank('Unknown City'), null);
+});
+
+// --- location adjustment re-apply on city change (override protection) --------
+
+test('locationAdjAfterCityChange re-applies the default when untouched', () => {
+  const subject = makeData(); // Corona (rank 2)
+  // Comp autopopulated for Riverside (rank 3) → adjLocation 5; city now Norco.
+  const next = locationAdjAfterCityChange(subject, { city: 'Norco', adjLocation: 5 }, 'Riverside');
+  assert.equal(next, 0); // Norco (2) vs Corona (2) → 0
+});
+
+test('locationAdjAfterCityChange keeps the value when the user overrode it', () => {
+  const subject = makeData(); // Corona (rank 2)
+  // Riverside default is 5, but the appraiser set 10 → overridden → keep.
+  const next = locationAdjAfterCityChange(subject, { city: 'Norco', adjLocation: 10 }, 'Riverside');
+  assert.equal(next, null);
+});
+
+test('locationAdjAfterCityChange keeps the value when the new city is unknown', () => {
+  const subject = makeData(); // Corona (rank 2)
+  // Untouched Riverside default (5), but the new city has no rank → don't reset.
+  const next = locationAdjAfterCityChange(subject, { city: 'Unknown City', adjLocation: 5 }, 'Riverside');
+  assert.equal(next, null);
+});
+
+// --- threshold-gated adjustment autopopulate ---------------------------------
+
+test('applyMateriality suppresses sub-threshold suggestions and keeps material ones', () => {
+  assert.equal(applyMateriality(0), 0);
+  assert.equal(applyMateriality(4.9), 0);   // below 5% → suppressed
+  assert.equal(applyMateriality(-4.9), 0);
+  assert.equal(applyMateriality(5), 5);     // exactly 5% → kept
+  assert.equal(applyMateriality(-5), -5);
+  assert.equal(applyMateriality(7.5), 7.5);
+  assert.equal(applyMateriality('abc'), 0); // safe() coercion → 0
+});
+
+test('defaultAgeAdjustment is whole percents (0.5%/yr, .5 rounds down), positive when comp is older', () => {
+  const subject = makeData(); // yearBuilt 2000
+  // Comp built 1980 → 20 yrs older → 20 * 0.5 = 10 (whole) → +10%.
+  assert.equal(defaultAgeAdjustment(subject, { yearBuilt: 1980 }), 10);
+  // Comp built 2010 → 10 yrs younger → -5% (whole).
+  assert.equal(defaultAgeAdjustment(subject, { yearBuilt: 2010 }), -5);
+  // Same year built → 0.
+  assert.equal(defaultAgeAdjustment(subject, { yearBuilt: 2000 }), 0);
+  // Odd gap → X.5 rounds DOWN (floor) to a whole percent (never a .5 adjustment).
+  // 11 yrs older → 5.5 → 5 (kept, >= 5% gate).
+  assert.equal(defaultAgeAdjustment(subject, { yearBuilt: 1989 }), 5);
+  // 13 yrs older → 6.5 → 6.
+  assert.equal(defaultAgeAdjustment(subject, { yearBuilt: 1987 }), 6);
+  // 9 yrs younger → -4.5 → floor -5 → |−5| >= 5 → kept (floor rounds away from zero).
+  assert.equal(defaultAgeAdjustment(subject, { yearBuilt: 2009 }), -5);
+  // 11 yrs younger → -5.5 → floor -6 (kept).
+  assert.equal(defaultAgeAdjustment(subject, { yearBuilt: 2011 }), -6);
+});
+
+test('defaultAgeAdjustment applies the 5% materiality gate', () => {
+  const subject = makeData(); // yearBuilt 2000
+  // 8 yrs older → 4% → below threshold → suppressed to 0.
+  assert.equal(defaultAgeAdjustment(subject, { yearBuilt: 1992 }), 0);
+  // 9 yrs older → 4.5 → rounds down to 4 → below threshold → suppressed.
+  assert.equal(defaultAgeAdjustment(subject, { yearBuilt: 1991 }), 0);
+  // 10 yrs older → 5% → exactly at threshold → kept.
+  assert.equal(defaultAgeAdjustment(subject, { yearBuilt: 1990 }), 5);
+});
+
+test('defaultAgeAdjustment returns 0 when a yearBuilt is missing', () => {
+  const subject = makeData();
+  assert.equal(defaultAgeAdjustment(subject, { yearBuilt: 0 }), 0);
+  assert.equal(defaultAgeAdjustment(subject, {}), 0);
+  // Missing subject yearBuilt → no defensible suggestion.
+  const noSubjYB = makeData({ improvements: { primary: { grossFloorArea: 1000, unitCost: 100 }, outbuildings: [] } });
+  assert.equal(defaultAgeAdjustment(noSubjYB, { yearBuilt: 1980 }), 0);
+});
+
+test('AUTOPOPULATE registry exposes Location + Age with gated compute', () => {
+  assert.deepEqual(Object.keys(AUTOPOPULATE), ['adjLocation', 'adjAge']);
+  const subject = makeData(); // Corona (rank 2), yearBuilt 2000
+  // Location: comp in Riverside (rank 3) → +5 (material, kept).
+  assert.equal(AUTOPOPULATE.adjLocation.compute(subject, { city: 'Riverside' }), 5);
+  // Location: same rank → 0.
+  assert.equal(AUTOPOPULATE.adjLocation.compute(subject, { city: 'Norco' }), 0);
+  // Age: comp 20 yrs older → +10.
+  assert.equal(AUTOPOPULATE.adjAge.compute(subject, { yearBuilt: 1980 }), 10);
+  // Age: comp 8 yrs older → 4% → gated to 0.
+  assert.equal(AUTOPOPULATE.adjAge.compute(subject, { yearBuilt: 1992 }), 0);
 });
 
 // --- approach "used" predicates ---------------------------------------------

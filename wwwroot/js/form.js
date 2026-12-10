@@ -4,22 +4,28 @@
 // ---------------------------------------------------------------------------
 import {
   el, toast, state, markDirty, computeAppraisal, hasCostData, hasIncomeData,
-  fmtCurrency, fmtCurrencyRounded, fmtNumber, fmtPct, fmtAcresNum, fmtDateMDY, normalizeCity, titleCase, api,
+  fmtCurrency, fmtCurrencyRounded, fmtNumber, fmtPct, fmtAcresNum, fmtDate, fmtDateMDY, normalizeCity, titleCase, api,
   getLocalComps, clearLocalComps, importLocalComps, scheduleAutosave,
-  resolveCoverPhotoUrl, resolvePhotoUrl, resolveCompPhotoUrl, photoImg, rankCompsBySimilarity, defaultLocationAdjustment,
+  resolveCoverPhotoUrl, resolvePhotoUrl, resolveCompPhotoUrl, photoImg, rankCompsBySimilarity, defaultLocationAdjustment, locationAdjAfterCityChange,
+  AUTOPOPULATE,
   isPortfolio, selectParcel, addParcel, removeParcel, computePortfolioAggregate,
   setCustomMapView, clearCustomMapView, effectiveAge,
 } from './core.js';
 import { renderReport, scrollToSection } from './report.js';
-import { interactiveParcelMap } from './mapimg.js';
+import { interactiveParcelMap, formatApn } from './mapimg.js';
+import {
+  addAttachmentFile, moveAttachment, removeAttachment, setAttachmentTitle,
+  resolveAttachmentUrl, getCachedPages, openAttachment,
+} from './attachments.js';
 
 const TABS = [
   { id: 'cover', label: 'Cover' },
   { id: 'subject', label: 'Subject' },
   { id: 'sales', label: 'Sales' },
+  { id: 'comps', label: 'Comps' },
   { id: 'income', label: 'Income' },
-  { id: 'reconciliation', label: 'Reconcile' },
   { id: 'cost', label: 'Cost' },
+  { id: 'attachments', label: 'Attachments' },
 ];
 // Form section tab. (core.js exports an unrelated activeTab() for the
 // workspace tabs — hence the distinct name.)
@@ -131,8 +137,20 @@ function refreshComputed() {
   });
   updateCoverComplete();
   updateTabStatus();
+  refreshSalesGridDerivedLive();
   renderReport();
   window.dispatchEvent(new CustomEvent('appraisal:changed'));
+}
+
+// Keep the editable sales-comparison grid's derived cells (unadjusted $/SF, net
+// adjustment, adjusted $/SF) in sync after any comp edit. The grid is built once
+// per Sales-tab render, so we locate its wrapper in the live DOM and patch the
+// derived cells in place (compSet does not re-render the form).
+function refreshSalesGridDerivedLive() {
+  // The form's editable grid carries a .sg-edit marker class so we target it
+  // without colliding with the report preview's own .sales-grid-wrap.
+  const wrap = document.querySelector('.sales-grid-wrap.sg-edit');
+  if (wrap) refreshSalesGridDerived(wrap);
 }
 
 // --- field builders ----------------------------------------------------------
@@ -613,8 +631,8 @@ function googleImagesBtn(getAddr, getCity) {
 // Static Maps key lives server-side: the browser calls the /api/staticmap
 // proxy (Program.cs), which appends the key and streams the image back. The
 // key is never exposed to page visitors.
-function googleMapBtn(getAddr, getCity, addPhoto) {
-  const btn = el('button', { class: 'btn tiny img-mode-btn', title: 'Add a Google map image of the address + city' }, '🗺 Map');
+function googleMapBtn(getAddr, getCity, addPhoto, label = '🗺 Map') {
+  const btn = el('button', { class: 'btn tiny img-mode-btn', title: 'Add a Google map image of the address + city' }, label);
   btn.onclick = async () => {
     const addr = String(getAddr() || '').trim();
     const city = String(getCity() || '').trim();
@@ -653,8 +671,8 @@ function googleMapBtn(getAddr, getCity, addPhoto) {
 // access silently, so this is a true one-click paste; with no permission it
 // falls back to "click the button, then press Ctrl+V" (the button is a paste
 // target). `uploadFile` adds the pasted image to the right photo list.
-function clipboardPasteBtn(uploadFile) {
-  const pasteBtn = el('button', { class: 'btn tiny img-mode-btn', title: 'Paste an image from the clipboard' }, '📋 Clipboard');
+function clipboardPasteBtn(uploadFile, label = '📋 Clipboard') {
+  const pasteBtn = el('button', { class: 'btn tiny img-mode-btn', title: 'Paste an image from the clipboard' }, label);
   const doClipboardPaste = async () => {
     const items = await navigator.clipboard.read();
     let found = false;
@@ -920,9 +938,13 @@ function toComparableSale(record) {
   // Pre-populate default location adjustment based on city rank hierarchy.
   const defaultAdj = defaultLocationAdjustment(state.data, record);
   c.adjLocation = defaultAdj;
+  // Gate-populate the Age adjustment (0.5%/yr rounded to whole percents,
+  // suppressed below the 5% materiality threshold). Same registry the Recalc
+  // button uses, so import and manual recalc agree.
+  c.adjAge = AUTOPOPULATE.adjAge.compute(state.data, record);
   // Copy any other adjustment fields from the record (if present).
   for (const [key] of ADJ_FIELDS) {
-    if (key !== 'adjLocation') c[key] = record[key] || 0;
+    if (key !== 'adjLocation' && key !== 'adjAge') c[key] = record[key] || 0;
   }
   return c;
 }
@@ -940,6 +962,26 @@ function removeComp(id) {
   s.comparables = s.comparables.filter((c) => c.id !== id);
   if (idx === activeCompIdx) activeCompIdx = Math.max(0, activeCompIdx - 1);
   else if (idx < activeCompIdx) activeCompIdx -= 1;
+  markDirty();
+  renderForm();
+  refreshComputed();
+}
+
+// Reorder the comparables: move the comp at `from` to position `to`. The
+// comparables array order IS the comp number (Comp 1, Comp 2, …), so this is
+// how an appraiser swaps e.g. Comp 1 and Comp 2. The active sub-tab follows the
+// moved comp so the detail form stays on the same sale.
+function moveComp(from, to) {
+  const s = state.data.sales;
+  const comps = s.comparables;
+  if (from === to || from < 0 || from >= comps.length || to < 0 || to >= comps.length) return;
+  const moved = comps[from];
+  s.comparables = comps.filter((_, i) => i !== from);
+  s.comparables.splice(to, 0, moved);
+  // Keep the active sub-tab on the moved comp.
+  if (activeCompIdx === from) activeCompIdx = to;
+  else if (from < activeCompIdx && to >= activeCompIdx) activeCompIdx -= 1;
+  else if (from > activeCompIdx && to <= activeCompIdx) activeCompIdx += 1;
   markDirty();
   renderForm();
   refreshComputed();
@@ -1197,11 +1239,10 @@ function renderRepoResults() {
     ['apn', 'APN', 92],
     ['address', 'Address', null],
     ['city', 'City', 90],
-    ['propertyType', 'Type', 110],
-    ['saleDate', 'Date', 84],
-    ['price', 'Price', 84],
+    ['saleDate', 'Date', 86],
+    ['price', 'Price', 96],
     ['psf', '$/SF', 58],
-    ['buildingArea', 'Bldg SF', 80],
+    ['buildingArea', 'Bldg SF', 70],
     ['yearBuilt', 'Yr Bld', 64],
   ];
 
@@ -1229,7 +1270,6 @@ function renderRepoResults() {
     el('td', {}, p.apn || '—'),
     el('td', { title: titleCase(p.address) || '' }, titleCase(p.address) || '—'),
     el('td', {}, normalizeCity(p.city) || '—'),
-    el('td', {}, imp.type || '—'),
     // Transfers: the subject's transfer date (effective date, matching the
     // report's "Date of Transfer") + transfer price in the Date/Price cells.
     el('td', {}, (p.caseType || 'transfer') === 'transfer' && p.effectiveDate ? fmtDateMDY(p.effectiveDate) : '—'),
@@ -1240,7 +1280,7 @@ function renderRepoResults() {
     el('td', {}, el('span', { class: 'subject-badge' }, 'SUBJECT')),
   ) : null;
 
-  // Separate selected comps from candidates so they stay pinned under the subject row
+  // Separate selected comps from candidates so they stay pinned under the subject row.
   const selectedRows = [];
   const candidateRows = [];
   rows.forEach((r) => {
@@ -1250,20 +1290,48 @@ function renderRepoResults() {
       candidateRows.push(r);
     }
   });
+  // Order the pinned selected comps by their comp number (the comparables array
+  // order), NOT by the filtered/sorted result order, so the pins read Comp 1,
+  // Comp 2, Comp 3… top-to-bottom and the ▲▼ reorder controls map to real moves.
+  const compNumByApn = new Map();
+  state.data.sales.comparables.forEach((c, i) => { if (c.parcel) compNumByApn.set(c.parcel, i); });
+  selectedRows.sort((a, b) => (compNumByApn.get(a.apn) ?? 1e9) - (compNumByApn.get(b.apn) ?? 1e9));
+
+  // Reorder controls for a selected comp: ▲/▼ move it one comp number up/down
+  // (swap with its neighbor). Disabled at the ends of the list.
+  const reorderControls = (apn) => {
+    const idx = compNumByApn.get(apn);
+    if (idx == null) return el('span', { class: 'comp-order-none' }, '—');
+    const last = state.data.sales.comparables.length - 1;
+    return el('span', { class: 'comp-order' },
+      el('button', {
+        class: 'btn tiny comp-order-btn', title: 'Move up (swap with the previous comp)',
+        disabled: idx === 0 ? '' : null,
+        onclick: () => moveComp(idx, idx - 1),
+      }, '▲'),
+      el('span', { class: 'comp-order-num' }, `Comp ${idx + 1}`),
+      el('button', {
+        class: 'btn tiny comp-order-btn', title: 'Move down (swap with the next comp)',
+        disabled: idx === last ? '' : null,
+        onclick: () => moveComp(idx, idx + 1),
+      }, '▼'),
+    );
+  };
 
   const makeRow = (r, isSelected) => el('tr', { class: isSelected ? 'selected' : '' },
     el('td', { class: 'sim' }, r.__sim > 0 ? `${Math.round(r.__sim)}%` : '—'),
     el('td', {}, r.apn || '—'),
     el('td', { title: titleCase(r.address) || '' }, titleCase(r.address) || '—'),
     el('td', {}, normalizeCity(r.city) || '—'),
-    el('td', {}, r.propertyType || '—'),
     el('td', {}, r.saleDate ? fmtDateMDY(r.saleDate) : '—'),
-    el('td', { class: 'num' }, r.price > 0 ? fmtCurrency(r.price) : '—'),
+    el('td', { class: 'num', title: r.price > 0 ? fmtCurrency(r.price) : '' }, r.price > 0 ? fmtCurrency(r.price) : '—'),
     el('td', { class: 'num' }, repoPSF(r) > 0 ? repoPSF(r).toFixed(2) : '—'),
     el('td', { class: 'num' }, r.buildingArea > 0 ? fmtNumber(r.buildingArea) : '—'),
     el('td', { class: 'num' }, repoYearBuilt(r) > 0 ? String(repoYearBuilt(r)) : '—'),
     el('td', {}, isSelected
-      ? el('button', { class: 'btn tiny danger', onclick: () => removeRepoComp(r.apn) }, 'Remove')
+      ? el('span', { class: 'comp-row-actions' },
+          reorderControls(r.apn),
+          el('button', { class: 'btn tiny danger', title: 'Remove this comp', onclick: () => removeRepoComp(r.apn) }, 'Remove'))
       : el('button', { class: 'btn tiny', onclick: () => addRepoComp(r) }, '+ Add')),
   );
 
@@ -1285,6 +1353,10 @@ function addRepoComp(r) {
   const comp = toComparableSale(r);
   state.data.sales.comparables = [...state.data.sales.comparables, comp];
   activeCompIdx = state.data.sales.comparables.length - 1;
+  // Stay on the Sales tab (repository) so the appraiser can keep selecting
+  // comps; the new comp is pinned in the repository table. Edit its details on
+  // the Comps tab.
+  formTab = 'sales';
   markDirty();
   renderForm();
   refreshComputed();
@@ -1366,6 +1438,35 @@ function compSelectField(label, comp, key, options) {
   return wrap;
 }
 
+// City field with location-hierarchy autopopulate: when the city changes,
+// re-apply the default Location adjustment — but only if the appraiser hasn't
+// overridden it (see locationAdjAfterCityChange). Re-applies on `change`
+// (blur) so the form can re-render to reflect the new Location value without
+// stealing focus mid-typing.
+function compCityField(comp) {
+  const wrap = el('div', { class: 'field' }, el('label', {}, 'City'));
+  const input = el('input', { class: 'inp' });
+  input.value = comp.city ?? '';
+  // The city at the start of this editing session (before any keystrokes).
+  let sessionStartCity = comp.city ?? '';
+  input.addEventListener('focus', () => input.select());
+  input.addEventListener('input', () => compSet(comp, { city: input.value }));
+  input.addEventListener('change', () => {
+    // compSet replaces the array entry with a new object, so re-fetch the live
+    // comp by id before deciding whether to re-apply the location default.
+    const live = state.data.sales.comparables.find((c) => c.id === comp.id);
+    if (!live) return;
+    const next = locationAdjAfterCityChange(state.data, live, sessionStartCity);
+    sessionStartCity = live.city;
+    if (next !== null && next !== live.adjLocation) {
+      compSet(live, { adjLocation: next });
+      renderForm(); // reflect the updated Location adjustment
+    }
+  });
+  wrap.append(input);
+  return wrap;
+}
+
 // --- Quality field (structural class + rating) --------------------------------
 // The Quality field is a single string combining a BOE structural class letter
 // (A/B/C/D/S) and a quality rating (1.0–4.0), e.g. "C2.0". Two selects edit the
@@ -1416,7 +1517,13 @@ function qualitySelects(get, set) {
 // Comp form: two labeled fields (Quality Class + Quality) for one comp.
 function compQualityFields(comp) {
   const [clsSel, ratSel] = qualitySelects(
-    () => comp.quality,
+    // compSet replaces the array entry with a new object, so read the live
+    // quality by id (same pattern as compCityField) — otherwise editing the
+    // class then the rating (or vice versa) clobbers the first edit.
+    () => {
+      const live = state.data.sales.comparables.find((c) => c.id === comp.id);
+      return live ? live.quality : comp.quality;
+    },
     (v) => compSet(comp, { quality: v }),
   );
   return [
@@ -1484,16 +1591,16 @@ function compPhotosPanel(comp) {
     readPendingPhoto(f, (photo) => addPhoto(photo));
   };
 
-  const gisBtn = el('button', { class: 'btn tiny img-mode-btn' }, '🛰 GIS Map');
+  const gisBtn = el('button', { class: 'btn tiny img-mode-btn' }, '📍 Add Parcel Map');
   gisBtn.onclick = () => {
     if (!apn) { toast('Set a parcel # first', true); return; }
-    if (comp.photos.some((ph) => ph.source === 'gis')) { toast('GIS map already added', true); return; }
+    if (comp.photos.some((ph) => ph.source === 'gis')) { toast('Parcel map already added', true); return; }
     addPhoto({ source: 'gis' });
   };
 
   const fileInput = el('input', { type: 'file', accept: 'image/*', multiple: true });
   fileInput.style.display = 'none';
-  const uploadBtn = el('button', { class: 'btn tiny img-mode-btn' }, '📷 Upload');
+  const uploadBtn = el('button', { class: 'btn tiny img-mode-btn' }, '📤 Upload');
   uploadBtn.onclick = () => fileInput.click();
   fileInput.onchange = () => {
     for (const f of fileInput.files) uploadFile(f);
@@ -1503,17 +1610,17 @@ function compPhotosPanel(comp) {
   // Drag & drop onto the panel (OS files + images dragged from a browser tab).
   bindPhotoDrop(wrap, (files) => { for (const f of files) uploadFile(f); });
 
-  const searchBtn = googleImagesBtn(() => comp.address, () => comp.city);
-
   // One-click clipboard paste (shared helper; wired to this comp's uploadFile,
   // which adds the pasted image to comp.photos).
-  const pasteBtn = clipboardPasteBtn(uploadFile);
+  const pasteBtn = clipboardPasteBtn(uploadFile, '📋 Paste');
 
   // Add a Google Static Map image of the comp's address + city (shared helper;
   // tagged source 'map' so it stays with the report and is never uploaded).
-  const mapBtn = googleMapBtn(() => comp.address, () => comp.city, addPhoto);
+  const mapBtn = googleMapBtn(() => comp.address, () => comp.city, addPhoto, '🌐 Add Google Map');
 
-  modeBtns.append(gisBtn, uploadBtn, pasteBtn, mapBtn, searchBtn);
+  // The Google Images search button lives in the comp form head (next to View
+  // Parcel), not in this photo-mode row — see compForm().
+  modeBtns.append(pasteBtn, uploadBtn, gisBtn, mapBtn);
   wrap.append(
     el('div', { class: 'img-panel-head' }, el('span', { class: 'img-panel-title' }, 'Comparable Photos'), modeBtns),
     grid,
@@ -1527,13 +1634,21 @@ function compForm(comp, compIndex) {
   return el('div', { class: 'comp-form' },
     el('div', { class: 'comp-form-head' },
       el('h3', {}, `Comparable #${compIndex + 1}`),
-      el('button', { class: 'btn tiny danger', onclick: () => removeComp(comp.id) }, 'Remove'),
+      el('div', { style: 'display:flex; gap:6px; align-items:center' },
+        el('button', {
+          class: 'cs-apn-chip-view', type: 'button',
+          title: 'View the county parcel page for this comparable',
+          onclick: () => window.dispatchEvent(new CustomEvent('appraisal:view-parcel', { detail: { apn: comp.parcel } })),
+        }, '📍 View Parcel'),
+        googleImagesBtn(() => comp.address, () => comp.city),
+        el('button', { class: 'btn tiny danger', onclick: () => removeComp(comp.id) }, 'Remove'),
+      ),
     ),
     compPhotosPanel(comp),
     section('Identification', null, null,
       el('div', { class: 'field-grid c2' },
         compTextField('Parcel #', comp, 'parcel'),
-        compTextField('City', comp, 'city'),
+        compCityField(comp),
         el('div', { style: 'grid-column: span 2' }, compTextField('Address', comp, 'address')),
         el('div', { class: 'field' }, el('label', {}, 'Sale Date'),
           (() => {
@@ -1625,6 +1740,9 @@ function salesTab() {
           const comp = newComp();
           s.comparables = [...s.comparables, comp];
           activeCompIdx = s.comparables.length - 1;
+          // Manual entry means the appraiser is about to type — land on the
+          // Comps tab where the new comp's data-entry form lives.
+          formTab = 'comps';
           markDirty();
           renderForm();
           refreshComputed();
@@ -1638,30 +1756,383 @@ function salesTab() {
     ),
   );
 
-  // The full sales comparison grid now lives in the report preview pane
-  // (report.js salesSheet) — the form pane is data-entry only.
+  // --- Editable sales-comparison grid (Excel-style data entry) --------------
+  // Mirrors the report's sales comparison grid (report.js salesSheet): rows are
+  // attributes, columns are Subject | Comp 1 | Comp 2 | …. The Comp cells are
+  // editable inputs so coworkers can type adjustments directly into the grid the
+  // way they would in Excel; the Subject column and the computed rows
+  // (unadjusted / adjusted $/SF, net) are read-only. Edits commit through
+  // compSet() and the PDF preview mirrors the same state.data automatically.
+  const grid = section('Sales Comparison Grid', 'Edit cells directly — the report mirrors this grid', null,
+    buildSalesGrid());
 
-  // Comp sub-tabs + active comp form
-  let subtabs = null;
-  if (s.comparables.length > 0) {
-    const activeComp = s.comparables[activeCompIdx] || s.comparables[0];
-    subtabs = el('div', {},
+  const remarks = section('Sales Remarks', null, null, areaField('', 'sales.remarks', 3));
+
+  // Final sales-approach value override (left-pane field). A positive total $
+  // entered here is used directly as the sales-comparison value, taking
+  // precedence over the grid's $/SF override (subjectFinalValue) and the
+  // computed correlated value. Blank / 0 falls back to the computed value.
+  const finalValueSection = section('Final Sales Approach Value',
+    'Total $ used as the sales-comparison value. Overrides the computed $/SF × area and the grid FINAL-row rate.',
+    null,
+    numField('', 'sales.finalValue', { prefix: '$', group: true }),
+  );
+
+  return [repo, grid, finalValueSection, remarks];
+}
+
+// --- Comps tab: per-comp detail forms (Comp 1/2/3 sub-tabs) --------------------
+// Split out of the Sales tab so the left pane stays short: Sales holds the comp
+// selection surface (repository + grid + final value + remarks); this tab holds
+// the individual comps' data-entry forms. A sub-tab click surgically swaps only
+// #comp-panel in place (a full renderForm() would rebuild the tab bar and jump
+// the preview scroll), then scrolls the preview to that comp's detail page.
+function compsTab() {
+  const buildCompSubtabs = () => {
+    const cs = state.data.sales;
+    if (cs.comparables.length === 0) {
+      return el('p', { id: 'comp-panel', style: 'font-size:11px;color:#94a3b8' },
+        'No comparables. Search an APN on the Sales tab to auto-populate, or add one manually.');
+    }
+    const activeComp = cs.comparables[activeCompIdx] || cs.comparables[0];
+    return el('div', { id: 'comp-panel' },
       el('div', { class: 'comp-subtabs' },
-        s.comparables.map((comp, i) => el('button', {
+        cs.comparables.map((comp, i) => el('button', {
           class: i === activeCompIdx ? 'active' : '',
-          onclick: () => { activeCompIdx = i; renderForm(); },
+          onclick: () => {
+            activeCompIdx = i;
+            // Swap only this panel in place (tab bar untouched), then scroll the
+            // preview to this comp's detail page.
+            const host = document.getElementById('comp-panel');
+            if (host) host.replaceWith(buildCompSubtabs());
+            scrollToSection(`comp-${i}`);
+          },
         }, `Comp ${i + 1}${comp.parcel ? ` · ${comp.parcel}` : ''}`)),
       ),
       el('div', {}, compForm(activeComp, activeCompIdx)),
     );
-  } else {
-    subtabs = el('p', { style: 'font-size:11px;color:#94a3b8' },
-      'No comparables. Search an APN to auto-populate, or add manually.');
+  };
+  return [
+    section('Comparable Details',
+      'Comp 1 / 2 / 3 — pick a tab to edit that comparable\'s data-entry form.',
+      null, buildCompSubtabs()),
+  ];
+}
+
+// --- Editable sales-comparison grid (data-entry view) -------------------------
+// A faithful duplicate of the report's sales comparison grid (report.js
+// salesSheet): same rows, same columns (Subject | Comp 1 | Comp 2 | …), same
+// classes (.sales-grid), so it looks identical to the PDF. The only difference
+// is that the comp cells are editable inputs — coworkers can type adjustments
+// directly, Excel-style. The Subject column and the derived rows (unadjusted /
+// adjusted $/SF, land-to-bldg ratio, net) are read-only and recompute from
+// state.data. Edits commit through compSet(), so the PDF preview mirrors the
+// same state automatically.
+// Building-related adjustments dropped from the grid (and the net total) when
+// the subject is vacant land — mirrors report.js BUILDING_ADJ.
+const BUILDING_ADJ = new Set(['adjBuildingSize', 'adjAge', 'adjQuality', 'adjCondition', 'adjLandBldgRatio']);
+
+// Year Built mirrors report.js salesSheet: prefer the comp's stored year, else
+// derive it from the comp's age (current year − age). Returns 0 when neither is
+// available (the cell then renders blank, matching the report's '—').
+const compYearBuilt = (c) => {
+  const yb = Number(c.yearBuilt) || 0;
+  if (yb > 0) return yb;
+  const age = Number(c.age) || 0;
+  return age > 0 ? new Date().getFullYear() - age : 0;
+};
+// Strip currency symbols / thousands separators and parse to a number (0 on
+// garbage), so a "$12,607,000" cell round-trips back to 12607000.
+const parseMoney = (raw) => {
+  const n = Number(String(raw).replace(/[^0-9.\-]/g, ''));
+  return Number.isFinite(n) ? n : 0;
+};
+// The display string for an editable grid input. Mirrors the report's cell text
+// for price (fmtCurrency), building area (fmtNumber) and year built (derived);
+// every other field shows its raw stored value. Used both when the grid is built
+// and by refreshSalesGridDerived's input sync, so the two never drift.
+const gridInputValue = (c, field) => {
+  if (field === 'yearBuilt') { const yb = compYearBuilt(c); return yb > 0 ? String(yb) : ''; }
+  if (field === 'price') { const v = Number(c.price) || 0; return v > 0 ? fmtCurrency(v) : ''; }
+  if (field === 'buildingArea') { const v = Number(c.buildingArea) || 0; return v > 0 ? fmtNumber(v) : ''; }
+  const v = c[field];
+  return v == null ? '' : String(v);
+};
+
+// "Recalc" button for one autopopulated adjustment, rendered inline beside that
+// adjustment's row label in the COMPARABILITY ADJUSTMENTS section. Driven by
+// AUTOPOPULATE so a future autopopulated adjustment is a single line in core.js
+// and its button appears here automatically — no grid rework (the contract
+// documented at core.js AUTOPOPULATE). Clicking recomputes that adjustment for
+// every comparable and commits through compSet(); compSet() → refreshComputed()
+// → refreshSalesGridDerivedLive() then updates the grid inputs, the derived
+// cells, and the PDF preview in place (the grid is built once per render).
+function recalcButton(key) {
+  const entry = AUTOPOPULATE[key];
+  return el('button', {
+    class: 'btn tiny sg-recalc-btn',
+    title: `Recalculate ${entry.label} adjustments for all comps`,
+    onclick: () => {
+      // Re-read the live comparables each click (compSet reassigns the array).
+      const comps = state.data.sales.comparables;
+      comps.forEach((c) => compSet(c, { [key]: entry.compute(state.data, c) }));
+      toast(`Recalculated ${entry.label} for ${comps.length} comp${comps.length === 1 ? '' : 's'}.`);
+    },
+  }, 'Recalc');
+}
+
+function buildSalesGrid() {
+  const d = state.data;
+  const p = d.property;
+  const imp = d.improvements.primary;
+  const land = d.land;
+  const comps = d.sales.comparables;
+  // Vacant land: the subject has no building, so the grid drops building
+  // characteristics and prices on land area (mirrors report.js salesSheet).
+  const isVacant = /vacant/i.test(imp.type || '');
+
+  // Subject column values (read-only), mirroring report.js salesSheet.
+  const subjectSF = imp.grossFloorArea || 0;
+  const subjectSiteSqFt = land.siteAreaSqFt || 0;
+  const subjectAcres = subjectSiteSqFt / 43560;
+  const subjectRatio = subjectSF > 0 ? subjectSiteSqFt / subjectSF : 0;
+  const subjectAge = imp.yearBuilt ? String(new Date().getFullYear() - imp.yearBuilt) : '—';
+  const isTransfer = (p.caseType || 'transfer') === 'transfer';
+
+  const wrap = el('div', { class: 'sales-grid-wrap sg-edit' });
+  const table = el('table', { class: 'sales-grid' });
+  wrap.appendChild(table);
+  table.appendChild(el('thead', {}, el('tr', {},
+    el('th', {}, 'Description'),
+    el('th', {}, 'Subject'),
+    ...comps.map((c, i) => el('th', {}, `Comp ${i + 1}`)),
+  )));
+  const tbody = el('tbody');
+  table.appendChild(tbody);
+
+  // Editable comp cell. Commits through compSet on change (blur / Enter).
+  // Most fields are plain number/text inputs, but three mirror the report's
+  // presentation so the grid looks identical to the PDF:
+  //   • price         → "$12,607,000" (fmtCurrency), parsed back on edit.
+  //   • buildingArea  → "41,820" (fmtNumber), parsed back on edit.
+  //   • yearBuilt     → the report's derived year (stored year, else age-derived).
+  // Transfer Date stays a date input so it always yields an ISO yyyy-MM-dd string.
+  const editCell = (comp, i, field, num) => {
+    const isDate = field === 'saleDate';
+    const isPrice = field === 'price';
+    const isArea = field === 'buildingArea';
+    // Formatted/text inputs can't be type="number" (they hold "$" / ","), so
+    // price + buildingArea use text inputs; yearBuilt stays a number input and
+    // its display value is derived by gridInputValue().
+    const textInput = isPrice || isArea;
+    const input = el('input', {
+      class: 'sg-cell' + (num ? ' sg-num' : ''),
+      'data-comp': String(i), 'data-field': field,
+      type: isDate ? 'date' : (num && !textInput ? 'number' : 'text'),
+      ...(num && !textInput ? { step: 'any' } : {}),
+    });
+    input.value = gridInputValue(comp, field);
+    input.addEventListener('change', () => {
+      const raw = String(input.value).trim();
+      // Date inputs already hold ISO (or ''), so store verbatim.
+      if (isDate) { compSet(comp, { [field]: raw }); return; }
+      if (isPrice || isArea) { compSet(comp, { [field]: parseMoney(raw) }); return; }
+      compSet(comp, { [field]: num ? (raw === '' ? 0 : Number(raw)) : raw });
+    });
+    // sg-edit-cell zeroes the td padding so the input's own padding (4px 10px)
+    // keeps its text aligned with the read-only .sales-grid cells.
+    return el('td', { class: 'sg-edit-cell' }, input);
+  };
+
+  // Read-only derived cell. Patched in place by refreshSalesGridDerived.
+  const derivedCell = (key) => el('td', { 'data-derived': key }, '—');
+
+  // Row builder mirroring report.js salesSheet row(): section rows span the
+  // full width; data rows get zebra striping + optional bold emphasis.
+  let rowNum = 0;
+  const row = (label, subject, cells, opts = {}) => {
+    if (opts.section) {
+      return el('tr', { class: 'section-row' }, el('td', { colspan: 2 + comps.length }, label));
+    }
+    const cls = [rowNum++ % 2 === 1 ? 'stripe' : '', opts.bold ? 'bold-row' : ''].filter(Boolean).join(' ');
+    const labelCell = el('td', { class: 'row-label' }, label);
+    // Inline extra (e.g. a per-field "Recalc" button) sits beside the label.
+    if (opts.labelExtra) labelCell.appendChild(opts.labelExtra);
+    return el('tr', { class: cls },
+      labelCell,
+      el('td', { class: opts.subjectClass || 'subject' }, subject ?? '—'),
+      ...cells,
+    );
+  };
+
+  const bodyRows = [
+    row('Parcel #', formatApn(p.apn), comps.map((c, i) => editCell(c, i, 'parcel'))),
+    row('Property Type', imp.type, comps.map((c, i) => editCell(c, i, 'propertyType'))),
+    row('Location', p.address ? titleCase(p.address) : undefined, comps.map((c, i) => editCell(c, i, 'address'))),
+    row('City', normalizeCity(p.city), comps.map((c, i) => editCell(c, i, 'city'))),
+  ];
+  if (!isVacant) {
+    bodyRows.push(
+      row('Year Built', (imp.yearBuilt || 0) > 0 ? String(imp.yearBuilt) : '—', comps.map((c, i) => editCell(c, i, 'yearBuilt', true))),
+      row('Age', subjectAge, comps.map((c, i) => editCell(c, i, 'age', true))),
+      row('Quality', imp.quality, comps.map((c, i) => editCell(c, i, 'quality'))),
+      row('Condition', imp.condition, comps.map((c, i) => editCell(c, i, 'condition'))),
+    );
   }
+  bodyRows.push(
+    row('Land Area (Acres)', subjectAcres > 0 ? subjectAcres.toFixed(2) : '—', comps.map((c, i) => editCell(c, i, 'landArea', true))),
+  );
+  if (!isVacant) {
+    bodyRows.push(
+      row('Building Area (SF)', subjectSF > 0 ? fmtNumber(subjectSF) : '—', comps.map((c, i) => editCell(c, i, 'buildingArea', true))),
+      row('Land to Bldg. Ratio', subjectRatio > 0 ? subjectRatio.toFixed(2) : '—', comps.map((c, i) => derivedCell(`ratio-${i}`))),
+    );
+  }
+  bodyRows.push(
+    row('Transfer Date', isTransfer && p.effectiveDate ? fmtDate(p.effectiveDate) : '', comps.map((c, i) => editCell(c, i, 'saleDate'))),
+    row('Cash Eq. Sale Price', isTransfer && (p.salePrice || 0) > 0 ? fmtCurrency(p.salePrice) : '', comps.map((c, i) => editCell(c, i, 'price', true))),
+    row('UNADJUSTED VALUE INDICATORS', null, [], { section: true }),
+  );
+  if (isVacant) {
+    bodyRows.push(
+      row('Unadjusted $/Land SF', '', comps.map((c, i) => derivedCell(`unadjlsf-${i}`))),
+      row('Unadjusted $/Land Acre', '', comps.map((c, i) => derivedCell(`unadjlac-${i}`))),
+    );
+  } else {
+    bodyRows.push(
+      row('Unadjusted Price / SF', '', comps.map((c, i) => derivedCell(`unadjpsf-${i}`))),
+    );
+  }
+  bodyRows.push(
+    row('Market Conditions', '', comps.map((c, i) => editCell(c, i, 'adjMarketConditions', true))),
+    row('Condition of Sale', '', comps.map((c, i) => editCell(c, i, 'adjConditionOfSale', true))),
+  );
+  if (isVacant) {
+    bodyRows.push(
+      row('Adjusted $/Land SF', '', comps.map((c, i) => derivedCell(`adjlsf-${i}`))),
+      row('Adjusted $/Land Acre', '', comps.map((c, i) => derivedCell(`adjlac-${i}`))),
+    );
+  } else {
+    bodyRows.push(
+      row('Adjusted Price / SF', '', comps.map((c, i) => derivedCell(`adjpsf-${i}`))),
+    );
+  }
+  // Building-related adjustments are dropped for vacant land (no building to
+  // compare). Market Conditions / Condition of Sale are shown above, so the
+  // grid lists the first ten adjustment fields (mirrors report.js).
+  const adjRows = ADJ_FIELDS.slice(0, 10)
+    .filter(([f]) => !isVacant || !BUILDING_ADJ.has(f))
+    .map(([f, label]) => row(label, '', comps.map((c, i) => editCell(c, i, f, true)),
+      // Auto-populated adjustments get an inline "Recalc" button beside the label.
+      AUTOPOPULATE[f] ? { labelExtra: recalcButton(f) } : {}));
+  bodyRows.push(
+    row('COMPARABILITY ADJUSTMENTS (%)', null, [], { section: true }),
+    ...adjRows,
+    row('NET ADJUSTMENTS', '', comps.map((c, i) => derivedCell(`net-${i}`)), { bold: true }),
+    row('FINAL', null, [], { section: true }),
+  );
+  // Editable subject final value (FINAL row Subject cell). Commits to
+  // sales.subjectFinalValue, which overrides the computed correlated $/SF in
+  // computeSales (see core.js). Blank / 0 falls back to the computed value.
+  const subjectFinalInput = el('input', {
+    class: 'sg-cell sg-subject-final',
+    'data-subject-final': '1',
+    type: 'number',
+    step: 'any',
+    'aria-label': 'Subject final value indicator',
+  });
+  const initFinal = Number(state.data.sales.subjectFinalValue) || 0;
+  subjectFinalInput.value = initFinal > 0 ? String(initFinal) : '';
+  subjectFinalInput.addEventListener('change', () => {
+    const raw = String(subjectFinalInput.value).trim();
+    state.data.sales.subjectFinalValue = raw === '' ? 0 : Number(raw);
+    markDirty();
+    refreshComputed();
+  });
+  if (isVacant) {
+    bodyRows.push(
+      row('Adj. $/Land SF', subjectFinalInput, comps.map((c, i) => derivedCell(`adjlsf2-${i}`)),
+        { bold: true, subjectClass: 'subject sg-edit-cell' }),
+      row('Adj. $/Land Acre', '', comps.map((c, i) => derivedCell(`adjlac2-${i}`)), { bold: true }),
+    );
+  } else {
+    bodyRows.push(
+      row('Adj. Price / SF', subjectFinalInput, comps.map((c, i) => derivedCell(`adjpsf2-${i}`)),
+        { bold: true, subjectClass: 'subject sg-edit-cell' }),
+    );
+  }
+  tbody.append(...bodyRows);
 
-  const remarks = section('Sales Remarks', null, null, areaField('', 'sales.remarks', 3));
+  // Populate the derived cells from current state, then keep them in sync on
+  // future edits (compSet does not re-render the form, so we patch in place).
+  refreshSalesGridDerived(wrap);
+  return wrap;
+}
 
-  return [repo, subtabs, remarks];
+// Recompute the derived grid cells from state.data and write them into the
+// matching [data-derived] cells. Also syncs the editable input values so edits
+// made in the left-side comp form show up in the grid. Called once at build
+// time and again on every comp edit so the grid stays live without a full
+// re-render (compSet does not re-render the form). Formulas mirror report.js
+// salesSheet exactly.
+function refreshSalesGridDerived(wrap) {
+  const comps = state.data.sales.comparables;
+  const imp = state.data.improvements.primary;
+  const isVacant = /vacant/i.test(imp.type || '');
+  // Same percent formatting as the report grid (negative values get a '-').
+  const pct = (v) => (v !== 0 ? `${v > 0 ? '' : '-'}${Math.abs(v)}%` : '');
+  const set = (key, text) => {
+    const cell = wrap.querySelector(`[data-derived="${key}"]`);
+    if (cell) cell.textContent = text;
+  };
+  comps.forEach((c, i) => {
+    const price = Number(c.price) || 0;
+    const area = Number(c.buildingArea) || 0;
+    const landArea = Number(c.landArea) || 0;
+    const unadjSF = area > 0 ? price / area : 0;
+    const net = ADJ_FIELDS
+      .filter(([f]) => !isVacant || !BUILDING_ADJ.has(f))
+      .reduce((sum, [f]) => sum + (Number(c[f]) || 0), 0);
+    const adjSF = unadjSF * (1 + net / 100);
+    const ratio = area > 0 ? landArea * 43560 / area : 0;
+    const landSF = landArea * 43560;
+    const unadjLandSF = landSF > 0 ? price / landSF : 0;
+    const unadjLandAcre = landArea > 0 ? price / landArea : 0;
+    const adjLandSF = unadjLandSF * (1 + net / 100);
+    const adjLandAcre = unadjLandAcre * (1 + net / 100);
+
+    if (isVacant) {
+      set(`unadjlsf-${i}`, unadjLandSF > 0 ? unadjLandSF.toFixed(2) : '—');
+      set(`unadjlac-${i}`, unadjLandAcre > 0 ? unadjLandAcre.toFixed(2) : '—');
+      set(`adjlsf-${i}`, adjLandSF > 0 ? adjLandSF.toFixed(2) : '—');
+      set(`adjlac-${i}`, adjLandAcre > 0 ? adjLandAcre.toFixed(2) : '—');
+      set(`adjlsf2-${i}`, adjLandSF > 0 ? adjLandSF.toFixed(2) : '—');
+      set(`adjlac2-${i}`, adjLandAcre > 0 ? adjLandAcre.toFixed(2) : '—');
+    } else {
+      set(`ratio-${i}`, ratio > 0 ? ratio.toFixed(2) : '—');
+      set(`unadjpsf-${i}`, unadjSF > 0 ? unadjSF.toFixed(2) : '—');
+      set(`adjpsf-${i}`, adjSF > 0 ? adjSF.toFixed(2) : '—');
+      set(`adjpsf2-${i}`, adjSF > 0 ? adjSF.toFixed(2) : '—');
+    }
+    set(`net-${i}`, net !== 0 ? pct(net) : '0%');
+  });
+  // Sync editable input values from state (so edits made in the left-side comp
+  // form show up in the grid). Skip the focused input so we don't stomp on
+  // what the user is currently typing.
+  wrap.querySelectorAll('input[data-comp][data-field]').forEach((input) => {
+    if (input === document.activeElement) return;
+    const c = comps[Number(input.getAttribute('data-comp'))];
+    if (!c) return;
+    // Same display logic as build time (formatted price/area, derived year), so
+    // editing age re-derives Year Built and edits re-render price/area cleanly.
+    input.value = gridInputValue(c, input.getAttribute('data-field'));
+  });
+  // Sync the editable subject final-value input (skip if focused).
+  const subjInput = wrap.querySelector('input[data-subject-final]');
+  if (subjInput && subjInput !== document.activeElement) {
+    const v = Number(state.data.sales.subjectFinalValue) || 0;
+    subjInput.value = v > 0 ? String(v) : '';
+  }
 }
 
 // --- Income tab (IncomeTab.tsx) ------------------------------------------------
@@ -1710,59 +2181,13 @@ function incomeTab() {
   ];
 }
 
-// --- Reconcile tab (ReconciliationTab.tsx) -------------------------------------
+// --- Cost tab (CostTab.tsx) ------------------------------------------------------
 
-function weightRow(label, calcPath, weightPath) {
-  const [parent, key] = resolvePath(weightPath);
-  const input = el('input', { class: 'w-input', type: 'number', step: 'any' });
-  input.value = Number.isFinite(parent[key]) ? parent[key] : 0;
-  input.addEventListener('focus', () => input.select());
-  input.addEventListener('input', () => {
-    parent[key] = input.value === '' ? 0 : Number(input.value);
-    markDirty();
-    refreshComputed();
-  });
-  return el('div', { class: 'weight-row' },
-    el('div', { class: 'w-left' },
-      el('span', { class: 'w-label' }, label),
-      el('span', { class: 'w-value', 'data-calc': calcPath, 'data-fmt': 'cur' }, fmtVal(calcValue(calcPath), 'cur')),
-    ),
-    el('div', { class: 'w-right' }, input, el('span', { class: 'w-pct' }, '%')),
-  );
-}
-
-function reconcileTab() {
+function costTab() {
   const d = state.data;
-  const r = d.reconciliation;
-  const showCost = hasCostData(d);
-  const showIncome = hasIncomeData(d);
-
-  // Final value field (editable currency, like the original FinalValueField)
-  const finalField = (() => {
-    const box = el('div', { class: 'final-field' }, el('span', { class: 'ff-label' }, 'Final Reconciled Value'));
-    const input = el('input', { type: 'text' });
-    const display = () => {
-      const w = calcValue('reconciliation.weightedValue');
-      // Show exactly what the report will use (finalValue, else the 1000-rounded
-      // weightedValue from computeReconciliation) — no separate rounding here,
-      // so the input and the report can never disagree.
-      input.value = r.finalValue > 0 ? String(r.finalValue) : String(w);
-    };
-    display();
-    input.addEventListener('focus', () => input.select());
-    input.addEventListener('input', () => {
-      const raw = input.value.replace(/[^0-9.]/g, '');
-      r.finalValue = raw === '' ? 0 : Number(raw);
-      markDirty();
-      refreshComputed();
-    });
-    box.append(input);
-    return box;
-  })();
-
-  // "Include Cost Approach" toggle — the on/off switch for the cost approach.
-  // Checking it makes hasCostData() true, which reveals the Cost tab, the cost
-  // weight row below, and the cost sheet in the report. Unchecking hides them.
+  // "Include Cost Approach" — the on/off switch for the cost approach (moved
+  // here from the old Reconcile tab). Checking it sets cost.includeInReport,
+  // which makes hasCostData() true and renders the cost sheet in the report.
   const costToggle = el('label', { class: 'cost-toggle' },
     el('input', { type: 'checkbox' }),
     el('span', {}, 'Include Cost Approach'),
@@ -1776,34 +2201,8 @@ function reconcileTab() {
     refreshComputed();
     scheduleAutosave();
   });
-
   return [
-    section('Approach Weights', 'Relative weight assigned to each approach', null,
-      costToggle,
-      el('div', { class: 'sched' },
-        showCost ? weightRow('Cost Approach', 'cost.valueByCost', 'reconciliation.costWeight') : null,
-        showIncome ? weightRow('Income Approach', 'income.valueByIncome', 'reconciliation.incomeWeight') : null,
-        weightRow('Sales Comparison', 'sales.valueBySales', 'reconciliation.salesWeight'),
-      ),
-      el('div', { class: 'total-weight' },
-        el('span', {}, 'Total weight'),
-        el('b', { 'data-calc': 'reconciliation.totalWeight', 'data-fmt': 'pct0' }, fmtVal(calcValue('reconciliation.totalWeight'), 'pct0') + '%'),
-      ),
-    ),
-    section('Reconciliation', "Weighted value and appraiser's final value", null,
-      el('div', { class: 'field-grid c2' },
-        chip('Weighted Value (auto)', 'reconciliation.weightedValue'),
-        finalField,
-      ),
-      areaField('', 'reconciliation.rationale', 4),
-    ),
-  ];
-}
-
-// --- Cost tab (CostTab.tsx) ------------------------------------------------------
-
-function costTab() {
-  return [
+    section('Cost Approach', 'Include this approach in the report', null, costToggle),
     section('Depreciation', 'Deductions from cost new', null,
       el('div', { class: 'field-grid c3' },
         numField('Physical Depreciation', 'cost.physicalDepreciationPct', { suffix: '%', step: 0.5 }),
@@ -1824,6 +2223,128 @@ function costTab() {
     ),
     section('Cost Notes', null, null, areaField('', 'cost.costNotes', 3)),
     chip('Value by Cost Approach', 'cost.valueByCost', { emphasis: true }),
+  ];
+}
+
+// --- Attachments tab -----------------------------------------------------------
+// Per-parcel supporting PDFs (CoStar cap-rate / lease-rate comps, broker
+// packets). Each attachment's pages are appended to the END of the exported
+// report as full 8.5x11" sheets (one sheet per PDF page). While the report is
+// being worked on the whole PDF is kept client-side as a base64 data URL; it is
+// uploaded to the server (storage/attachments/{apn}/) only on Save-as-WIP /
+// Finalize (see flushPendingAttachments in main.js). Reordering is per-
+// attachment (a whole PDF moves as a unit) — pdf.js renders pages, it does not
+// split a PDF, so per-page reorder is not supported.
+function attachmentsTab() {
+  const d = state.data;
+  if (!Array.isArray(d.attachments)) d.attachments = [];
+  const apn = String(d.property?.apn || '').trim();
+
+  const list = el('div', { class: 'att-list' });
+
+  const reRender = () => {
+    list.replaceChildren();
+    if (d.attachments.length === 0) {
+      list.append(el('div', { class: 'att-empty' },
+        'No attachments yet. Upload a CoStar cap-rate or lease-rate comp PDF (or any supporting PDF) — its pages are appended to the end of the report.'));
+      return;
+    }
+    d.attachments.forEach((att, i) => {
+      const row = el('div', { class: 'att-row' });
+
+      // Editable display title — the report caption uses title || name. The
+      // source file name is shown as a secondary hint below (and as the input
+      // tooltip) so the originating document stays identifiable without the
+      // file name being the primary label.
+      const titleInput = el('input', {
+        class: 'att-title', type: 'text', value: att.title || '',
+        placeholder: 'Type a title for the report page…', title: att.name || '',
+      });
+      // Live data sync as the user types (so an autosave mid-edit keeps the
+      // title); the full report refresh happens on change / Enter.
+      titleInput.addEventListener('input', () => {
+        setAttachmentTitle(att, titleInput.value);
+        markDirty();
+      });
+      titleInput.addEventListener('change', () => {
+        setAttachmentTitle(att, titleInput.value);
+        markDirty(); refreshComputed(); reRender();
+      });
+      // Enter commits + blurs (a standalone input does not fire change on Enter).
+      titleInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); titleInput.blur(); }
+      });
+
+      // Source badge + cached page-count hint.
+      const badge = el('span', { class: `att-badge ${att.source === 'server' ? 'server' : 'pending'}` },
+        att.source === 'server' ? 'On server' : 'Not uploaded');
+      const pages = getCachedPages(att);
+      const hint = el('span', { class: 'att-pages' },
+        pages ? `${pages.length} page${pages.length > 1 ? 's' : ''}` : '');
+
+      // Actions: view, move earlier / later, remove.
+      const viewBtn = el('button', { class: 'btn tiny', title: 'Open the PDF in a new tab' }, 'View');
+      viewBtn.disabled = !resolveAttachmentUrl(att, apn);
+      viewBtn.onclick = () => { openAttachment(att, apn); };
+
+      const upBtn = el('button', { class: 'btn tiny', title: 'Move earlier in the report' }, '↑');
+      upBtn.disabled = i === 0;
+      upBtn.onclick = () => { moveAttachment(d, i, i - 1); markDirty(); refreshComputed(); reRender(); };
+
+      const downBtn = el('button', { class: 'btn tiny', title: 'Move later in the report' }, '↓');
+      downBtn.disabled = i === d.attachments.length - 1;
+      downBtn.onclick = () => { moveAttachment(d, i, i + 1); markDirty(); refreshComputed(); reRender(); };
+
+      const delBtn = el('button', { class: 'btn tiny danger', title: 'Remove this attachment' }, 'Remove');
+      delBtn.onclick = () => { removeAttachment(d, i); markDirty(); refreshComputed(); reRender(); };
+
+      // Title line: explicit "Title" label + the editable input.
+      const titleLine = el('div', { class: 'att-title-line' },
+        el('label', { class: 'att-title-label' }, 'Title'),
+        titleInput,
+      );
+      // Meta line: source file name (secondary hint) + badge + pages + actions.
+      const metaLine = el('div', { class: 'att-meta-line' },
+        el('span', { class: 'att-file', title: att.name || '' }, att.name || 'attachment'),
+        badge, hint,
+        el('div', { class: 'att-actions' }, viewBtn, upBtn, downBtn, delBtn),
+      );
+
+      row.append(titleLine, metaLine);
+      list.append(row);
+    });
+  };
+
+  // Upload button + hidden file input (PDF only, multiple).
+  const fileInput = el('input', { type: 'file', accept: 'application/pdf,.pdf', multiple: true });
+  fileInput.style.display = 'none';
+  const uploadBtn = el('button', { class: 'btn primary', title: 'Attach supporting PDFs (cap-rate / lease-rate comps, broker packets)' }, '📎 Attach PDFs');
+  uploadBtn.onclick = () => fileInput.click();
+  fileInput.onchange = async () => {
+    for (const f of fileInput.files) {
+      if (!f) continue;
+      if (f.type && f.type !== 'application/pdf' && !/\.pdf$/i.test(f.name || '')) {
+        toast(`Skipped "${f.name}" — not a PDF`, true);
+        continue;
+      }
+      try {
+        await addAttachmentFile(d, f);
+      } catch (e) {
+        toast(`Could not read "${f.name}": ${e.message}`, true);
+      }
+    }
+    fileInput.value = '';
+    markDirty(); refreshComputed(); reRender();
+  };
+
+  const note = apn ? null : el('div', { class: 'att-note' },
+    'Set the parcel APN on the Cover tab before saving — attachments are stored on the server under the APN folder.');
+
+  reRender();
+  return [
+    section('Supporting Attachments',
+      'CoStar cap-rate / lease-rate comp PDFs and other supporting documents — each PDF page is appended to the end of the report as a full 8.5×11″ sheet.',
+      uploadBtn, note, list),
   ];
 }
 
@@ -1896,9 +2417,10 @@ function tabStatus(tabId) {
       done = !!(key(p.address) || key(p.apn) || key(p.legalDescription) || key(d.improvements?.primary?.type));
       break;
     case 'sales': done = (d.sales?.comparables || []).length > 0; break;
+    case 'comps': done = (d.sales?.comparables || []).length > 0; break;
     case 'income': done = hasIncomeData(d); break;
-    case 'reconciliation': done = !!(d.reconciliation?.finalValue || d.reconciliation?.weightedValue); break;
     case 'cost': done = hasCostData(d); break;
+    case 'attachments': done = (d.attachments || []).length > 0; break;
   }
   return done ? 'done' : 'empty';
 }
@@ -2140,9 +2662,10 @@ const TAB_BUILDERS = {
   cover: coverTab,
   subject: subjectTab,
   sales: salesTab,
+  comps: compsTab,
   income: incomeTab,
-  reconciliation: reconcileTab,
   cost: costTab,
+  attachments: attachmentsTab,
 };
 
 // --- portfolio summary panel (input-side view for the "Combined Portfolio
@@ -2201,16 +2724,16 @@ export function renderForm() {
   const root = document.getElementById('form-root');
   if (!root) return;
   // Multi-parcel portfolios use the same tab set as a single parcel (Cover,
-  // Subject, Sales, Income, Reconcile, Cost). The Cover tab is the Combined
-  // Portfolio Summary; the other tabs edit the active parcel.
+  // Subject, Sales, Comps, Income, Cost, Attachments). The Cover tab is the
+  // Combined Portfolio Summary; the other tabs edit the active parcel.
   const isPf = isPortfolio();
-  // The Cost tab is only reachable while the cost approach is enabled; if it
-  // gets disabled elsewhere, fall back so we never sit on a hidden tab.
-  if (formTab === 'cost' && !hasCostData(state.data)) formTab = 'reconciliation';
+  // The Reconcile tab was removed (weights / final value are no longer entered
+  // on the left pane); if a stale formTab points at it, fall back to Sales.
+  if (formTab === 'reconciliation') formTab = 'sales';
 
   const tabs = el('div', { class: 'tab-bar' },
     el('div', { class: 'tabs-box' },
-      TABS.filter((t) => t.id !== 'cost' || hasCostData(state.data)).map((t) => {
+      TABS.map((t) => {
         const st = tabStatus(t.id);
         return el('button', {
           class: `tab ${t.id === formTab ? 'active' : ''}`,

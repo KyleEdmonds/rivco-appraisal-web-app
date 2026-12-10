@@ -34,10 +34,13 @@ const BOOK_AREAS = {
   mo_val_perr: [304,308,312,316,422,423,425,426,427,429,471,473,474,475,478,479,481,482,484,485,486,487,488],
 };
 
-// Helper: get city rank from city name (normalized). Returns null if not found.
-function cityRank(city) {
+// Helper: get city rank from city name. Runs normalizeCity first so raw county
+// school-district values ("CORONA NORCO USD", "PERRIS 2017") resolve to the
+// same rank as the clean city name ("Corona", "Perris"). Returns null if the
+// city isn't in the hierarchy.
+export function cityRank(city) {
   if (!city) return null;
-  const normalized = String(city).toLowerCase().trim();
+  const normalized = normalizeCity(String(city)).toLowerCase().trim();
   return CITY_RANK[normalized] ?? null;
 }
 
@@ -210,7 +213,16 @@ export function computeSales(data) {
   const correlatedSF = validAdjSF.length > 0
     ? safe(validAdjSF.reduce((s, v) => s + v.adjSF, 0) / validAdjSF.length)
     : 0;
-  const valueBySales = safe(correlatedSF * subjectSF);
+  // Appraiser overrides, in precedence order:
+  //   1. finalValue — a positive TOTAL $ (left-pane Sales tab field) is used
+  //      directly as the sales-comparison value.
+  //   2. subjectFinalValue — a positive $/SF (sales grid's FINAL Subject cell)
+  //      replaces the computed correlated $/SF as the value basis.
+  //   3. otherwise the computed correlated $/SF × subject area.
+  const manualTotal = safe(data.sales.finalValue);
+  const manualSF = safe(data.sales.subjectFinalValue);
+  const effectiveSF = manualSF > 0 ? manualSF : correlatedSF;
+  const valueBySales = manualTotal > 0 ? manualTotal : safe(effectiveSF * subjectSF);
   return {
     valueBySales: round2(valueBySales),
     count: comps.length,
@@ -341,6 +353,94 @@ export function defaultLocationAdjustment(subject, comp) {
   const raw = (compRank - subjRank) * 5; // positive = comp is worse location
   return Math.max(-25, Math.min(25, raw)); // cap at ±25%
 }
+
+/**
+ * Decide the Location adjustment to use after a comp's city changes.
+ *
+ * Respects user overrides (stateless — no extra model field): if the comp's
+ * current adjLocation equals the hierarchy default for the OLD city, the value
+ * was never touched by the appraiser, so recompute it for the new city. If it
+ * differs, the appraiser has overridden it and we leave it alone (null).
+ *
+ * Also returns null when the new city doesn't resolve to a rank — we never
+ * reset a valid prior adjustment to 0 just because the new city is unknown.
+ *
+ * Returns the new adjLocation value, or null to keep the current one.
+ */
+export function locationAdjAfterCityChange(subject, comp, oldCity) {
+  const oldDefault = defaultLocationAdjustment(subject, { city: oldCity });
+  if (comp.adjLocation !== oldDefault) return null; // user overrode → keep
+  if (cityRank(comp.city) == null) return null;      // new city unknown → keep
+  return defaultLocationAdjustment(subject, { city: comp.city });
+}
+
+// --- threshold-gated adjustment autopopulate ---------------------------------
+// The app only *suggests* an adjustment when it is material (|value| >= the
+// threshold). A suggestion below the threshold is not defensible, so it is
+// suppressed to 0. The appraiser may still type any value manually — this gate
+// governs only the autopopulate / Recalc suggestions, never manual entry.
+const MATERIALITY_THRESHOLD = 5;
+export function applyMateriality(value, threshold = MATERIALITY_THRESHOLD) {
+  const v = safe(value);
+  return Math.abs(v) >= threshold ? v : 0;
+}
+
+/**
+ * Round an adjustment to a whole percent, rounding DOWN (toward negative
+ * infinity) so a .5 fraction never survives: 4.5 → 4, 5.5 → 5, −4.5 → −5.
+ * The age basis is 0.5%/yr, so an odd year gap yields X.5; whole-number
+ * adjustments are preferred and "round down" is Math.floor. (The raw value is
+ * always an integer or X.5, so floor == "drop the half" for the positive case
+ * and rounds negatives away from zero.)
+ */
+function roundHalfDown(v) {
+  return Math.floor(v);
+}
+
+/**
+ * Age adjustment: 0.5% per year of age difference, rounded to whole percents
+ * (a .5 fraction rounds down — see roundHalfDown). Positive = comp older
+ * (inferior) → adjust up. Both ages are measured at the effective date, but
+ * that reference year cancels out, so when both buildings have a yearBuilt the
+ * gap is simply (subject yearBuilt − comp yearBuilt). Comps imported from the
+ * repository carry only `age` (CompRecord has no yearBuilt column), so a comp
+ * without yearBuilt falls back to its stored age, measured against the subject
+ * age at the effective date (current year when no effective date is set).
+ * Returns 0 (no suggestion) when neither age basis is available — a
+ * mixed-basis age comparison is not defensible.
+ */
+export function defaultAgeAdjustment(subject, comp) {
+  const subjYB = subject?.improvements?.primary?.yearBuilt;
+  if (!subjYB) return 0;
+  // Preferred basis: both yearBuilt values on the same reference — the
+  // effective-date year cancels out, so the raw yearBuilt gap is exact.
+  if (comp.yearBuilt) return applyMateriality(roundHalfDown((subjYB - comp.yearBuilt) * 0.5));
+  // Fallback basis: the comp carries only a stored age (repository import).
+  // Measure the subject's age at the effective date (current year when unset)
+  // and subtract the comp's age; both are "years old" so the units match.
+  const compAgeVal = compAge(comp);
+  if (compAgeVal < 0) return 0;
+  const effYear = subject?.property?.effectiveDate
+    ? parseInt(String(subject.property.effectiveDate).slice(0, 4), 10)
+    : new Date().getFullYear();
+  return applyMateriality(roundHalfDown(((effYear - subjYB) - compAgeVal) * 0.5));
+}
+
+// Registry of autopopulated adjustments. Each entry: { label, compute(subject, comp) }.
+// The Sales grid renders a "Recalc" button for every entry, and comp import
+// gate-populates each one; adding a future autopopulated adjustment is a single
+// line here — no grid or form rework. `compute` must apply the materiality gate
+// so the button, the import path, and any future caller behave identically.
+export const AUTOPOPULATE = {
+  adjLocation: {
+    label: 'Location',
+    compute: (subject, comp) => applyMateriality(defaultLocationAdjustment(subject, comp)),
+  },
+  adjAge: {
+    label: 'Age',
+    compute: (subject, comp) => defaultAgeAdjustment(subject, comp),
+  },
+};
 
 export function computeReconciliation(data, cost, income, sales) {
   const { costWeight, incomeWeight, salesWeight } = data.reconciliation;
@@ -517,14 +617,11 @@ export function fmtDateMDY(iso) {
 
 export function generateReconciliationNarrative(p) {
   const parts = [];
-  if (p.includeCost && p.costWeight > 0)
-    parts.push(`The Cost Approach indicates a value of ${fmtCurrency(p.costValue)}, assigned a weight of ${p.costWeight}%.`);
-  if (p.includeIncome && p.incomeWeight > 0)
-    parts.push(`The Income Approach indicates a value of ${fmtCurrency(p.incomeValue)}, assigned a weight of ${p.incomeWeight}%.`);
-  if (p.salesWeight > 0)
-    parts.push(`The Sales Comparison Approach indicates a value of ${fmtCurrency(p.salesValue)}, assigned a weight of ${p.salesWeight}%.`);
-  if (parts.length === 0) return '';
-  parts.push(`The weighted average of the indicated values yields ${fmtCurrency(p.weightedValue)}.`);
+  if (p.includeCost)
+    parts.push(`The Cost Approach indicates a value of ${fmtCurrency(p.costValue)}.`);
+  if (p.includeIncome)
+    parts.push(`The Income Approach indicates a value of ${fmtCurrency(p.incomeValue)}.`);
+  parts.push(`The Sales Comparison Approach indicates a value of ${fmtCurrency(p.salesValue)}.`);
   parts.push(`After consideration of the relative reliability and precision of each approach, the final reconciled market value is determined to be ${fmtCurrency(p.finalValue)}.`);
   return parts.join(' ');
 }
@@ -567,7 +664,14 @@ export function createEmptyParcel(apn) {
       rentType: 'NNN', pgiPerSf: 1, vcPct: 5,
       operatingExpensePct: 5, taxRate: 1.1, capRate: 6, incomeNotes: '',
     },
-    sales: { remarks: '', comparables: [] },
+    // subjectFinalValue: appraiser-entered final value indicator for the subject
+    // in the sales grid's FINAL row ($/SF for improved property, $/Land SF for
+    // vacant land). 0 = not set, so the computed correlated $/SF is used. When
+    // > 0 it overrides the computed correlated $/SF in computeSales.
+    // finalValue: appraiser-entered TOTAL $ (left-pane Sales tab field) used
+    // directly as the sales-comparison value. When > 0 it takes precedence over
+    // subjectFinalValue and the computed correlated $/SF in computeSales.
+    sales: { remarks: '', subjectFinalValue: 0, finalValue: 0, comparables: [] },
     reconciliation: {
       costWeight: 0, incomeWeight: 25, salesWeight: 75, finalValue: 0, rationale: '',
     },
@@ -593,6 +697,15 @@ export function createEmptyParcel(apn) {
         { category: 'Other', code: '', rollValue: 0, stipulatedValue: 0 },
       ],
     },
+    // Supporting PDF attachments (cap-rate / lease-rate comps, broker packets).
+    // Each attachment: { id, name, title?, source: 'pending'|'server',
+    // dataUrl?, file?, createdAt }. While source is 'pending' the whole PDF is a
+    // base64 data URL
+    // kept client-side (state.data + IndexedDB); it is uploaded to the server
+    // only on an explicit Save-as-WIP / Finalize (main.js flushPendingAttachments),
+    // at which point source flips to 'server' and file is set. Each page is
+    // appended to the end of the report as a full 8.5x11" sheet (report.js).
+    attachments: [],
   };
 }
 
@@ -625,6 +738,9 @@ export function normalizeParcel(parcel) {
         ? base.cover.valueCategories.map((row, i) => ({ ...row, ...(p.cover.valueCategories[i] ?? {}) }))
         : base.cover.valueCategories,
     },
+    // Attachments: carry the provided list through (default = []). Mirrors the
+    // C# AppraisalData.Normalize Attachments passthrough.
+    attachments: Array.isArray(p.attachments) ? p.attachments : base.attachments,
   };
 }
 

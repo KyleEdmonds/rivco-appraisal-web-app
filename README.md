@@ -37,9 +37,9 @@ The server binds to loopback only (`127.0.0.1:5000`) and has no authentication �
 | Web host | ASP.NET Core minimal API, Kestrel, loopback-only | `Program.cs` |
 | Persistence | SQLite (`Microsoft.Data.Sqlite`), JSON-document rows | `data/appraisal.db` |
 | Domain models | Typed C# POCOs with explicit `[JsonPropertyName]` | `Models/*.cs` |
-| Frontend | Vanilla ES-module JS (no framework, no build step) | `wwwroot/js/{core,form,report,main,mapimg}.js` |
+| Frontend | Vanilla ES-module JS (no framework, no build step) | `wwwroot/js/{core,form,report,main,mapimg,attachments}.js` |
 | Styling | Single hand-maintained, token-driven stylesheet | `wwwroot/css/app.css` |
-| Parcel map | Leaflet (vendored) + Esri World Imagery, composited client-side | `wwwroot/js/mapimg.js` |
+| Parcel map | Leaflet (vendored): live comp map (Google roadmap tiles) + client-side canvas composite | `wwwroot/js/mapimg.js` |
 | Report export | Browser print (`window.print()`) — no PDF library | `wwwroot/js/report.js` |
 | County source data | JSON parcel index (APN → record + geometry) | `input/master_parcel_list.json` |
 | Data pipeline | Python / Node scripts (county CSVs + GIS geometry) | `storage/` |
@@ -77,12 +77,14 @@ form input → state.data (JS) → scheduleAutosave() → IndexedDB (local crash
 | `wwwroot/css/app.css` | Single custom stylesheet — design system via CSS custom properties |
 | `wwwroot/js/core.js` | Calculations, data model (`createEmptyParcel`), API client, state, multi-parcel workspace |
 | `wwwroot/js/main.js` | Top bar, list view, multi-parcel tabs, split-pane workspace, PIN page, work queues |
-| `wwwroot/js/form.js` | 6-tab appraisal form + comp repository |
+| `wwwroot/js/form.js` | 8-tab appraisal form + comp repository + attachments tab |
 | `wwwroot/js/report.js` | Print-ready report sheets + browser-print export |
-| `wwwroot/js/mapimg.js` | Interactive Leaflet parcel map (PIN page) + static report map |
+| `wwwroot/js/attachments.js` | Supporting PDF attachments: pdf.js page rasterization (cached), server flush on save, reorder / rename / view |
+| `wwwroot/js/mapimg.js` | Interactive Leaflet parcel map (PIN page) + live Leaflet comp map + canvas composite fallback + great-circle distance-from-subject math |
 | `wwwroot/lib/leaflet/` | Vendored Leaflet |
+| `wwwroot/lib/pdfjs/` | Vendored pdf.js (ESM) — rasterizes attachment PDF pages into report sheets |
 | `wwwroot/img/` | County seal assets |
-| `test/` | `core.test.js`, `contract.test.js` (`node --test`), `render-check.mjs` |
+| `test/` | `core.test.js`, `contract.test.js`, `mapimg.test.js` (`node --test`), `render-check.mjs` |
 | `data/appraisal.db` | SQLite database (created at first run; not in repo) |
 | `input/` | County source files (parcel index, transfer lists, work-queue files) |
 | `output/` | Derived transfer files for the Rule 2 batch |
@@ -101,11 +103,11 @@ All JSON crossing the C# ↔ JS boundary is governed by `AppraisalJson.Options` 
 3. A document serialized by C# and re-parsed by JS (and vice versa) must be deep-equal after `normalizeParcel` / `AppraisalData.Normalize`.
 4. Dates are **ISO-8601 calendar strings** (`yyyy-MM-dd`), never epoch numbers or `DateTime` objects.
 5. The finalize content-hash hashes the **raw request node**, not the normalized model — rows archived before model refactors keep deduplicating. Do not "fix" this by hashing the normalized form.
-6. `PhotoRef.File` is the only nullable string in the model; it is omitted from JSON when null.
+6. Nullable strings are omitted from JSON when null (`DefaultIgnoreCondition = WhenWritingNull`): `PhotoRef.File`, `Attachment.DataUrl` (set only while `source: "pending"`), and `Attachment.File` (set only once `source: "server"`).
 
 ### Root document — `AppraisalData`
 
-One appraisal = one row in `appraisals` = one JSON document with exactly these eight top-level sections:
+One appraisal = one row in `appraisals` = one JSON document with exactly these nine top-level sections:
 
 | JSON key | C# type | Notes |
 |---|---|---|
@@ -114,15 +116,16 @@ One appraisal = one row in `appraisals` = one JSON document with exactly these e
 | `improvements` | `ImprovementsInfo` | `primary` + `outbuildings[]` |
 | `cost` | `CostApproach` | Depreciation schedule |
 | `income` | `IncomeApproach` | Rent / losses / cap rate |
-| `sales` | `SalesApproach` | Method + `comparables[]` |
+| `sales` | `SalesApproach` | Method + `comparables[]` + appraiser overrides: `subjectFinalValue` ($/SF, grid FINAL row) and `finalValue` (total $, left-pane Sales-tab field; takes precedence when > 0) |
 | `reconciliation` | `Reconciliation` | Weights + final value |
 | `cover` | `CoverInfo` | Case-type-specific cover fields (transfer / appeal / stipulation) + `valueCategories` |
+| `attachments` | `List<Attachment>` | Supporting PDF exhibits (cap-rate / lease-rate comps); each page appended to the end of the report |
 
 `AppraisalData.CreateEmpty(apn)` (C#) and `createEmptyParcel(apn)` (JS, `core.js`) are the single source of truth for defaults and must stay in lockstep. When a default changes, change both in the same commit and re-run the round-trip check (§Verification).
 
 ### Comparable sale (`ComparableSale`)
 
-Per-comp fields: parcel (APN), address, city, sale date, price, age, quality, condition, land/building area, clear height, zoning, property type, 12 adjustment values (`adjBuildingSize` … `adjConditionOfSale`), `selected`, `isArmsLength`, `photos: PhotoRef[]`. Derived (never serialized): `TotalAdjustments` = sum of the 12 `adj*` fields; `IndicatedValue` = `price + TotalAdjustments`.
+Per-comp fields: parcel (APN), address, city, sale date, price, age, year built, quality, condition, land/building area, clear height, zoning, property type, 12 adjustment values (`adjBuildingSize` … `adjConditionOfSale`), `selected`, `isArmsLength`, `photos: PhotoRef[]`. The sales grid prefers a comp's stored year built and otherwise derives it from age (current year − age), mirroring `report.js salesSheet`. Derived (never serialized): `TotalAdjustments` = sum of the 12 `adj*` fields; `IndicatedValue` = `price + TotalAdjustments`.
 
 ### Comp repository record (`CompRecord`)
 
@@ -137,6 +140,21 @@ A permanent sale comp — the snapshot of a finalized appraisal's subject (or a 
 ### Photo references (`PhotoRef`)
 
 `{ source: "gis" | "upload" | "none", file?: string }`. Photos are references, never base64 blobs. Resolution (JS `resolvePhotoUrl`): `gis` → `gis:{apn}` marker, composited in the browser by `mapimg.js` (parcel geometry + Esri imagery); `upload` → `/api/parcel-photos/{apn}/{file}`; `none`/absent → no image. Uploaded photos live under `storage/parcel_photos/{apn}/`.
+
+### Supporting attachments (`Attachment`)
+
+Per-parcel supporting PDFs (CoStar cap-rate / lease-rate comp lists, broker packets). `attachments: Attachment[]`; each entry is `{ id, name, source, dataUrl?, file?, createdAt }`:
+
+| Field | Type | Notes |
+|---|---|---|
+| `id` | string | Stable client-side id (`att-{ts}-{seq}`) — the reorder / delete key |
+| `name` | string | Display name (`.pdf` stripped), shown in the tab and the report caption |
+| `source` | `"pending"` \| `"server"` | Lifecycle state |
+| `dataUrl` | string? | Base64 data URL of the **whole** PDF — only while `source: "pending"` (omitted otherwise) |
+| `file` | string? | Uploaded file name under `storage/attachments/{apn}/` — only once `source: "server"` (omitted otherwise) |
+| `createdAt` | string | ISO-8601 `yyyy-MM-dd` |
+
+The whole PDF is stored as a single `dataUrl` (not per-page); pages are rasterized on demand by pdf.js (`wwwroot/js/attachments.js`, vendored at `wwwroot/lib/pdfjs/`) and cached per attachment id. The lifecycle mirrors `PhotoRef`: while `pending` the PDF lives client-side only (`state.data` + IndexedDB); an explicit **Save-as-WIP** or **Finalize** runs `flushPendingAttachments` (`main.js`), which uploads each pending PDF via `POST /api/attachments/{apn}` and flips the ref to `{ source: "server", file }` (deleting `dataUrl`). Any upload failure aborts the save so nothing is lost. `report.js` appends one full 8.5×11″ sheet per page at the **end** of the report, in list order. The APN keys the server folder exactly like the photo endpoints (it must be all digits; folder `storage/attachments/{apn}/`).
 
 ### Tenant config (`TenantConfig`)
 
@@ -173,6 +191,9 @@ All routes are registered in `Program.cs` except the Rule 2 / transfer-comp / wo
 | `GET /api/parcel-search?q=` | APN/address search (appraisals + parcel index) |
 | `GET /api/parcel-photos/{apn}` · `POST` | List / upload photos per APN |
 | `GET /api/parcel-photos/{apn}/{name}` · `DELETE` | Fetch / delete one photo |
+| `GET /api/attachments/{apn}` | List supporting PDFs per APN (`storage/attachments/{apn}/`, `.tmp` excluded, ordered by mtime) |
+| `POST /api/attachments/{apn}` | Upload supporting PDF(s) — multipart, PDF-only (extension forced `.pdf`); returns `{ saved: [names] }` |
+| `GET /api/attachments/{apn}/{name}` · `DELETE` | Fetch / delete one attachment (path-traversal guarded) |
 | `GET /api/staticmap` | Google Static Maps proxy — the API key stays server-side (`GOOGLE_MAPS_API_KEY` env var, falling back to `GoogleMaps:ApiKey` in `appsettings.json`); query params are whitelisted (`center`, `zoom`, `size`, `scale`, `maptype`, `markers`, `format`) |
 | `GET /api/rule2/status` | Rule 2 input files in `output/` + last run + comp count |
 | `POST /api/rule2/run` | Run the Rule 2 screen against the latest `output/` transfer file |
@@ -217,11 +238,12 @@ Columns whose name contains "Date" are normalized to ISO (Excel serials and `M/d
 
 - **Top bar** (`#topbar`): county seal, office name, date fields, APN search, case-type selector, headline value + actions.
 - **Landing / list view**: appraisal table (APN, address, city, report date, final value) + work-queue cards (Transfer / Appeal).
-- **Split-pane workspace**: multi-parcel tabs (left) · 6-tab appraisal form (center) · live report preview (right, drag-resizable). Each tab is a saved appraisal (or the current unsaved one); switching/closing a dirty tab saves it first, so no data is lost.
-- **6-tab form**: Cover → Subject → Sales Comparison (grid + comp form + repository) → Income → Reconciliation → Cost. The Cost tab is hidden until "Include Cost Approach" is checked.
+- **Split-pane workspace**: multi-parcel tabs (left) · 8-tab appraisal form (center) · live report preview (right, drag-resizable). Each tab is a saved appraisal (or the current unsaved one); switching/closing a dirty tab saves it first, so no data is lost.
+- **8-tab form**: Cover → Subject → Sales Comparison (grid + repository + final value + remarks) → Comps (per-comp detail forms) → Income → Reconciliation → Cost → Attachments. The Cost tab is hidden until "Include Cost Approach" is checked; the Attachments tab (upload / reorder / rename / remove supporting PDFs) is always visible. Selected comps are pinned in the repository table **in comp-number order** with a live "Comp N" badge and ▲/▼ controls that swap a comp with its neighbor (the `comparables` array order *is* the comp number, so reordering renumbers the grid columns, sub-tabs, map pins, and Locations rows together). The **sales grid** shows a thumbnail row after the Parcel # row, displaying each parcel's **first image from its respective report page** (subject = subject sheet, comps = detail sheets).
 - **PIN page**: per-parcel characteristics, interactive Leaflet satellite map with the parcel outline, transfer/tax history, past in-app valuations.
-- **Report preview**: print-ready 8.5×11" sheets (cover → subject → sales → income → cost → reconciliation → certification), zoom + fit, `window.print()` export (no jsPDF).
-- **Deep links**: `?view=list`, `?pin={apn}`, `?tab={cover|subject|sales|income|reconciliation|cost}`.
+- **Report preview**: print-ready 8.5×11" sheets (cover → subject → sales → cost → income + reconciliation), zoom + fit, `window.print()` export (no jsPDF).
+- **Comp map** (report): live, pan/zoomable Leaflet map of the subject + comps — Google roadmap tiles (`lyrs=m`, no key — Google's raw tile endpoint, distinct from the keyed Static Maps proxy the canvas fallback uses) with the canvas composite as the offline fallback; numbered pins — the subject is a larger red "S" pin and comps are full ROYGBIV pins numbered 1..N (red/orange/yellow/green/blue/indigo/violet, cycling past 6; the numbers match their Locations-table columns below the map), so the label is baked into each marker and labels can never overlap; north arrow, scale bar. The **Locations** section below the map is a navy-header box (matching the cover/subject sheets) with a **transposed table — one column per parcel** (Subject first, then Comparable 1..N, same left→right order as the sales grid): each column is a compact card with the parcel's **first image from its respective report page** (subject = subject sheet, comps = detail sheets) on top and the Parcel # / Address rows beneath, plus a leading label column (Photo / Parcel # / Address / **Distance from Subject**) and a **Distance from Subject** row — each comp's great-circle distance from the subject in miles, computed from the same resolved anchors the map pins use (ring centroid, else geocoded point) and filled asynchronously (session-cached, em dash until resolved), so each parcel reads as a single unit next to the numbered map pins above it (and the fixed card height keeps the map sheet on one page at any comp count). Coincident markers (a comp that geocodes onto the subject) are spread apart by a zoom-aware offset so the pins never stack. Comp locations resolve through the `/api/geocode` proxy (Google) with a **keyless ArcGIS World Geocoder fallback** (`findAddressCandidates`, CA bounding-box + match-score gated), so out-of-county / address-only comps still plot even when the Google key is referer-restricted.
+- **Deep links**: `?view=list`, `?pin={apn}`, `?tab={cover|subject|sales|income|reconciliation|cost|attachments}`.
 
 ---
 
@@ -234,7 +256,7 @@ Single stylesheet, all theming through `:root` custom properties.
 - **Tokens**: radius scale (UI only — report sheets stay sharp-cornered for print), elevation, spacing, type scale, motion (`--dur 0.18s`), dual focus rings.
 - **Form grid & air**: uniform CSS Grid field clusters (`.field-grid`), 34px inputs, crisp 10px/600 uppercase labels; financial aggregates bold (700–800).
 - **Financial hierarchy (normative)**: the final appraised value is the single most prominent number on screen — top bar 16px/700, Reconcile tab 18px/700 emerald, report sheet 28px/800 centered in a soft emerald feature card.
-- **Print/PDF engine** (`@media print`): all interactive UI stripped; inputs collapse to static text underlined by a thin rule; strict `page-break-inside: avoid` on sections/grids/signatures; `thead` repeats; exact 8.5×11" sheets, one per page, `print-color-adjust: exact`. Verified: headless `--print-to-pdf` produces one clean sheet per page.
+- **Print/PDF engine** (`@media print`): all interactive UI stripped; inputs collapse to static text underlined by a thin rule; strict `page-break-inside: avoid` on sections/grids/signatures; `thead` repeats; exact 8.5×11" sheets, one per page, `print-color-adjust: exact`. The sales comparison sheet is print-compressed (11px grid, 44px thumbnails, compact value bar / narrative / remarks) so a worst-case ~34-row grid plus notes fits one page — the on-screen preview keeps its roomier spacing. Verified: headless `--print-to-pdf` produces one clean sheet per page.
 
 ---
 
@@ -244,7 +266,7 @@ Single stylesheet, all theming through `:root` custom properties.
 - **Locked output DLL:** the running dev server holds `AppraisalWeb.exe`; `dotnet build` reports MSB3026 copy failures (not compile errors). Stop the server before a clean build, or treat MSB3026 as benign.
 - **Parcel-index re-read:** `input/master_parcel_list.json` is re-read on mtime change (a fresh weekly build is picked up without restarting); a bad read retains the previous in-memory copy.
 - **Dedup on finalize:** `contentHash` hashes the **raw request node**, not the normalized document. Do not "fix" this by hashing the normalized form.
-- **Print:** `fitSheets()` writes an inline `width` on `.sheet`; the print rule must keep `!important`. A sheet that overflows 11in is clipped, never pushed to a second page — sheet boundaries in `report.js` are the control point.
+- **Print:** `fitSheets()` writes an inline `width` on `.sheet`; the print rule must keep `!important`. A sheet that overflows 11in is clipped, never pushed to a second page — sheet boundaries in `report.js` are the control point. The on-screen preview scales sheets with CSS `zoom` (not `transform: scale`) so text re-rasterizes crisply at the effective size; the `@media print` block resets `zoom: 1 !important` so printing stays 1:1.
 
 ---
 

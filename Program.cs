@@ -546,6 +546,80 @@ app.MapDelete("/api/parcel-photos/{apn}/{name}", (string apn, string name) =>
 });
 
 // ---------------------------------------------------------------------------
+// Attachments — supporting PDFs (cap-rate / lease-rate comps, broker packets)
+// keyed by APN, mirroring the parcel-photos endpoints. The whole PDF is stored
+// as a file under storage/attachments/{apn}/; the appraisal document carries
+// only a reference ({ source: "server", file }). Uploaded only on an explicit
+// Save-as-WIP / Finalize (the client keeps the PDF as a base64 data URL while
+// the report is being worked on — see main.js flushPendingAttachments).
+// ---------------------------------------------------------------------------
+string? AttachmentsDir(string apn) =>
+    apn.All(char.IsDigit) ? Path.Combine(app.Environment.ContentRootPath, "storage", "attachments", apn) : null;
+
+app.MapGet("/api/attachments/{apn}", (string apn) =>
+{
+    var dir = AttachmentsDir(apn);
+    if (dir is null) return Results.BadRequest(new { error = "invalid apn" });
+    var files = Directory.Exists(dir)
+        ? Directory.GetFiles(dir).Where(f => !f.EndsWith(".tmp")).ToList()
+        : new List<string>();
+    var attachments = files
+        .Select(f => new
+        {
+            name = Path.GetFileName(f),
+            url = $"/api/attachments/{apn}/{Uri.EscapeDataString(Path.GetFileName(f))}",
+            size = new FileInfo(f).Length,
+            added = File.GetLastWriteTime(f).ToString("yyyy-MM-dd HH:mm"),
+        })
+        .OrderBy(a => a.added)
+        .ToList();
+    return Results.Ok(attachments);
+});
+
+app.MapPost("/api/attachments/{apn}", async (string apn, HttpContext ctx) =>
+{
+    var dir = AttachmentsDir(apn);
+    if (dir is null) return Results.BadRequest(new { error = "invalid apn" });
+    if (!ctx.Request.HasFormContentType) return Results.BadRequest(new { error = "expected multipart form" });
+    var form = await ctx.Request.ReadFormAsync();
+    if (form.Files.Count == 0) return Results.BadRequest(new { error = "no files" });
+    Directory.CreateDirectory(dir);
+    var saved = new List<string>();
+    foreach (var f in form.Files)
+    {
+        // Attachments are PDFs only — reject anything else so the report can
+        // always rasterize the page via pdf.js.
+        var ext = Path.GetExtension(f.FileName).ToLowerInvariant();
+        if (ext != ".pdf") ext = ".pdf";
+        var name = $"{DateTime.Now:yyyyMMdd_HHmmss}_{Guid.NewGuid():N}{ext}";
+        await using var fs = File.Create(Path.Combine(dir, name));
+        await f.CopyToAsync(fs);
+        saved.Add(name);
+    }
+    return Results.Ok(new { saved });
+});
+
+app.MapGet("/api/attachments/{apn}/{name}", (string apn, string name) =>
+{
+    var dir = AttachmentsDir(apn);
+    if (dir is null || name.Contains('/') || name.Contains('\\') || name.Contains(".."))
+        return Results.BadRequest(new { error = "invalid" });
+    var file = Path.Combine(dir, name);
+    if (!File.Exists(file)) return Results.NotFound(new { error = "not found" });
+    return Results.File(file, "application/pdf");
+});
+
+app.MapDelete("/api/attachments/{apn}/{name}", (string apn, string name) =>
+{
+    var dir = AttachmentsDir(apn);
+    if (dir is null || name.Contains('/') || name.Contains('\\') || name.Contains(".."))
+        return Results.BadRequest(new { error = "invalid" });
+    var file = Path.Combine(dir, name);
+    if (File.Exists(file)) File.Delete(file);
+    return Results.Ok(new { ok = true });
+});
+
+// ---------------------------------------------------------------------------
 // Google Static Maps proxy — keeps the API key server-side. The browser used
 // to call maps.googleapis.com directly with the key embedded in form.js,
 // which exposed it to every page visitor. Now the browser calls

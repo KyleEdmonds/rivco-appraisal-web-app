@@ -7,6 +7,7 @@ import { el, toast, refreshTopBar, api, state, saveCurrent, loadAppraisal, newAp
 import { renderForm, setTab, loadRepo, commitCoverApn } from './form.js';
 import { renderReport, fitSheets, zoomBy, zoomFit } from './report.js';
 import { interactiveParcelMap, reverseGeocode, parseWktRings } from './mapimg.js';
+import { flushPendingAttachments } from './attachments.js';
 
 // The cover setup bar's APN/Address search box is injected here (not in
 // form.js) because it needs the navigation callbacks that live in this module.
@@ -1259,6 +1260,7 @@ async function onSaveWip() {
   }
 
   try {
+    await flushPendingAttachments(state.data);
     const id = await saveCurrent();
     const t = activeTab();
     if (t) { t.id = id; t.dirty = false; }
@@ -1325,6 +1327,7 @@ async function onFinalize() {
   // content is deduplicated server-side, so a stray click is harmless.
   try {
     await flushPendingPhotos(state.data);
+    await flushPendingAttachments(state.data);
     const id = await saveCurrent();
     const t = activeTab();
     if (t) { t.id = id; t.dirty = false; }
@@ -1685,9 +1688,18 @@ function pinBuildings(parcel) {
 // Open the county parcel page for the current report's APN. The working
 // appraisal is preserved, so the PIN page's Back button (navigation history)
 // returns here.
-function viewParcelFromReport() {
-  const apn = String(state.data?.property?.apn || '').trim();
-  if (!apn) { toast('No APN on this appraisal yet', true); return; }
+function viewParcelFromReport(e) {
+  // A comp-tab "View Parcel" passes the comparable's APN via the event detail;
+  // the cover-tab chip dispatches with no detail (e.detail === null) and uses the
+  // subject APN. Distinguish "detail absent" from "detail present but empty" so a
+  // comp with no APN never silently opens the subject parcel.
+  const detail = e && e.detail;
+  const hasDetail = !!(detail && typeof detail === 'object');
+  const apn = String((hasDetail ? detail.apn : state.data?.property?.apn) ?? '').trim();
+  if (!apn) {
+    toast(hasDetail ? 'No APN on this comparable' : 'No APN on this appraisal yet', true);
+    return;
+  }
   showPinPage(apn);
 }
 

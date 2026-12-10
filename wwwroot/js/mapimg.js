@@ -171,12 +171,101 @@ export function poleOfInaccessibility(rings) {
   return best;
 }
 
+// --- packet-map helpers (pure, unit-tested) ---------------------------------
+
+// Greedy vertical de-collision for label pills. `boxes` are {x, y, w, h} with
+// top-left anchoring; returns the adjusted y (top edge) for each box. Overlapping
+// pills are pushed apart in alternating down/up steps of one pill height and
+// clamped inside [0, H). Best-effort: with enough overlap a pill may still touch
+// a neighbor, but the common case (two labels on the same parcel cluster) is
+// resolved cleanly instead of printing on top of each other.
+export function stackLabels(boxes, H, gap = 3) {
+  const hits = (a, b) =>
+    a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  const clampY = (y, h) => Math.max(0, Math.min(H - h, y));
+  const order = boxes.map((_, i) => i).sort((a, b) => boxes[a].y - boxes[b].y);
+  const placed = [];
+  const outY = new Array(boxes.length);
+  for (const i of order) {
+    const b = boxes[i];
+    const step = b.h + gap;
+    let y = clampY(b.y, b.h);
+    // Try the original spot first, then alternating offsets until clear.
+    for (const off of [0, step, -step, 2 * step, -2 * step, 3 * step, -3 * step, 4 * step, -4 * step]) {
+      const cand = clampY(b.y + off, b.h);
+      if (!placed.some((p) => hits({ x: b.x, y: cand, w: b.w, h: b.h }, p))) { y = cand; break; }
+      y = cand; // remember the last clamped attempt as the fallback
+    }
+    outY[i] = y;
+    placed.push({ x: b.x, y, w: b.w, h: b.h });
+  }
+  return outY;
+}
+
+// Web-Mercator meters per canvas pixel at zoom `z` for latitude `lat`
+// (the standard 156543.03392 m/px at the equator, scaled by cos(lat) / 2^z).
+export function metersPerPixel(z, lat) {
+  return (156543.03392 * Math.cos((lat * Math.PI) / 180)) / Math.pow(2, z);
+}
+
+// Largest integer zoom whose Web-Mercator footprint at `lat` still contains a
+// `dx`×`dy` meter extent inside a W×H pixel canvas (clamped to Google's
+// 1..20 zoom range). Pure — unit-tested without a canvas.
+export function fitZoom(dx, dy, W, H, lat) {
+  const mpp = Math.max(dx / W, dy / H);
+  const z = Math.floor(Math.log2((156543.03392 * Math.cos((lat * Math.PI) / 180)) / mpp));
+  return Math.max(1, Math.min(20, z));
+}
+
+// Pick the largest round mile value whose scale bar fits `maxPx` at the given
+// zoom/latitude. Returns { miles, pixels, text } — the text is the bar label
+// ("2 mi", or feet below a mile).
+export function scaleBarFor(z, lat, maxPx) {
+  const mpp = metersPerPixel(z, lat);
+  const NICE = [0.25, 0.5, 1, 2, 5, 10, 20, 50];
+  let best = { miles: NICE[0], pixels: (NICE[0] * 1609.344) / mpp };
+  for (const mi of NICE) {
+    const px = (mi * 1609.344) / mpp;
+    if (px <= maxPx) best = { miles: mi, pixels: px };
+  }
+  const text = best.miles < 1 ? `${Math.round(best.miles * 5280)} ft` : `${best.miles} mi`;
+  return { ...best, text };
+}
+
 // Format a 9-digit APN with standard dashes (400010006 -> 400-010-006) for
 // easier scanning. Non-9-digit values are returned unchanged.
 export function formatApn(apn) {
   const s = String(apn ?? '').trim();
   if (/^\d{9}$/.test(s)) return `${s.slice(0, 3)}-${s.slice(3, 6)}-${s.slice(6)}`;
   return s;
+}
+
+// Google Static Maps basemap through the /api/staticmap proxy (the API key
+// stays server-side — see Program.cs). The size is capped at Google's 640×640
+// limit and requested aspect-preserving at scale=2, so the returned image
+// covers the canvas at ~2× resolution. Returns { img, z } — the fitted zoom
+// drives the scale bar — or null when the proxy is unconfigured/offline so
+// the caller can fall back to the ArcGIS street tiles.
+async function fetchGoogleBase(W, H, xmin, ymin, xmax, ymax) {
+  const lat = (mercToLat(ymax) + mercToLat(ymin)) / 2;
+  const lng = (mercToLng(xmin) + mercToLng(xmax)) / 2;
+  const z = fitZoom(mercX(xmax) - mercX(xmin), mercY(ymin) - mercY(ymax), W, H, lat);
+  const k = Math.min(640 / W, 640 / H);
+  const sw = Math.max(1, Math.floor(W * k));
+  const sh = Math.max(1, Math.floor(H * k));
+  const url = '/api/staticmap?center=' + lat.toFixed(6) + ',' + lng.toFixed(6)
+    + '&zoom=' + z + '&size=' + sw + 'x' + sh + '&scale=2&maptype=roadmap&format=png';
+  let res;
+  try { res = await fetch(url); } catch { return null; }
+  if (!res.ok) return null;
+  const blob = await res.blob();
+  const img = await new Promise((resolve) => {
+    const im = new Image();
+    im.onload = () => resolve(im);
+    im.onerror = () => resolve(null);
+    im.src = URL.createObjectURL(blob);
+  });
+  return img ? { img, z } : null;
 }
 
 // --- image loading ----------------------------------------------------------
@@ -238,6 +327,17 @@ function drawApnLabel(ctx, apn, px, py, W, H, fontSize) {
   ctx.textBaseline = 'middle';
   ctx.fillText(apn, boxX + boxW / 2, boxY + boxH / 2 + fontSize * 0.06);
   ctx.restore();
+}
+
+// Metrics of the pill drawApnLabel() would draw for `text` at `fontSize`
+// (same padding constants), so callers can de-collide pills before drawing.
+function labelBox(ctx, text, fontSize) {
+  ctx.save();
+  ctx.font = `bold ${fontSize}px 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif`;
+  const tw = ctx.measureText(text).width;
+  ctx.restore();
+  const padX = fontSize * 0.29, padY = fontSize * 0.375;
+  return { w: tw + padX * 2, h: fontSize + padY * 2 };
 }
 
 // --- compositing ------------------------------------------------------------
@@ -397,6 +497,212 @@ export async function compositeRings(ringsByApn, { padding = 0.4, baseWidth = 12
   return canvas.toDataURL('image/png');
 }
 
+// Assessor-packet style composite for the Map of Comparable Sales sheet.
+// `entries` is an ordered array of { kind: 'subject'|'comp', n, label, rings,
+// point } — the subject first, comps numbered 1..N. Unlike the satellite GIS
+// photo composite, this draws a Google Static Maps road base (via the
+// /api/staticmap proxy; ArcGIS street tiles are the offline fallback) with
+// packet chrome: colored parcel outlines (red = subject, blue = comps),
+// numbered badges, de-collided APN/address label pills, a legend, a north
+// arrow, and a scale bar.
+const PACKET_SUBJECT = { line: '#dc2626', fill: 'rgba(220,38,38,0.25)', badge: '#dc2626' };
+const PACKET_COMP = { line: '#2563eb', fill: 'rgba(37,99,235,0.25)', badge: '#2563eb' };
+const PACKET_INK = '#0f172a';
+
+export async function compositePacketMap(entries, { padding = 0.1, baseWidth = 1200, basemap = 'google' } = {}) {
+  const usable = entries.filter((e) => (e.rings && e.rings.length > 0) || e.point);
+  if (usable.length === 0) return null;
+  const allRings = [];
+  for (const e of usable) {
+    if (e.rings && e.rings.length > 0) allRings.push(...e.rings);
+    else allRings.push([[e.point.lng, e.point.lat]]);
+  }
+  const { xmin, ymin, xmax, ymax, W, H } = mapExtent(allRings, { padding, baseWidth });
+  const canvas = document.createElement('canvas');
+  canvas.width = W; canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  ctx.imageSmoothingQuality = 'high';
+  // Basemap: Google Static Maps through the server-side proxy when configured;
+  // ArcGIS street tiles otherwise. The fitted zoom drives the scale bar.
+  let baseZ = zoomForWidth(xmin, xmax, W);
+  const g = basemap !== 'arcgis'
+    ? await fetchGoogleBase(W, H, xmin, ymin, xmax, ymax)
+    : null;
+  if (g) {
+    ctx.drawImage(g.img, 0, 0, W, H);
+    baseZ = g.z;
+  } else {
+    const [minTx, minTy] = tileXY(mercToLng(xmin), mercToLat(ymax), baseZ);
+    const [maxTx, maxTy] = tileXY(mercToLng(xmax), mercToLat(ymin), baseZ);
+    await drawTiles(ctx, STREET_TILE_URL, xmin, ymin, xmax, ymax, W, H, baseZ, minTx, maxTx, minTy, maxTy);
+  }
+
+  const Pt = ([lng, lat]) => {
+    const mx = mercX(lng), my = mercY(lat);
+    return [(mx - xmin) / (xmax - xmin) * W, (ymax - my) / (ymax - ymin) * H];
+  };
+  // Parcel outlines first (subject red, comps blue), under the badges/labels.
+  for (const e of usable) {
+    if (!e.rings || e.rings.length === 0) continue;
+    const col = e.kind === 'subject' ? PACKET_SUBJECT : PACKET_COMP;
+    for (const ring of e.rings) {
+      const pts = ring.map(Pt);
+      if (pts.length < 3) continue;
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+      ctx.closePath();
+      ctx.fillStyle = col.fill;
+      ctx.fill();
+      ctx.strokeStyle = col.line;
+      ctx.lineWidth = 3;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+    }
+  }
+
+  // Badge + label pill for every entry. Badge anchor: the parcel's pole of
+  // inaccessibility (visual center), or the geocoded point for address-only
+  // comps (drawn as a dot in the entry color).
+  const badgeR = Math.max(8, W * 0.0105);
+  const pillFont = Math.max(12, W * 0.0135);
+  const anchors = usable.map((e) => {
+    if (e.point) return { e, c: [e.point.lng, e.point.lat], dot: true };
+    const c = poleOfInaccessibility(e.rings) || centroid(e.rings);
+    return { e, c, dot: false };
+  }).filter((a) => a.c);
+  // Measure pills first so stackLabels() can de-collide them before drawing.
+  const pills = anchors.map(({ e, c }) => {
+    const [px, py] = Pt(c);
+    const box = labelBox(ctx, e.label, pillFont);
+    return { e, px, py, box, x: px + badgeR + 5, y: py - box.h / 2 };
+  });
+  const ys = stackLabels(pills.map((p) => ({ x: p.x, y: p.y, w: p.box.w, h: p.box.h })), H);
+  pills.forEach((p, i) => { p.y = ys[i]; });
+  // Badges on top of outlines; pills on top of everything except the chrome.
+  for (const a of anchors) {
+    const [px, py] = Pt(a.c);
+    const col = a.e.kind === 'subject' ? PACKET_SUBJECT : PACKET_COMP;
+    ctx.beginPath();
+    if (a.dot) {
+      ctx.arc(px, py, badgeR * 0.6, 0, Math.PI * 2);
+      ctx.fillStyle = col.badge;
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = Math.max(1.5, badgeR * 0.25);
+      ctx.stroke();
+    } else {
+      ctx.arc(px, py, badgeR, 0, Math.PI * 2);
+      ctx.fillStyle = col.badge;
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = Math.max(2, badgeR * 0.22);
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `bold ${Math.round(badgeR * 1.1)}px 'Inter', 'Segoe UI', system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(a.e.kind === 'subject' ? 'S' : String(a.e.n), px, py + badgeR * 0.08);
+    }
+  }
+  for (const p of pills) {
+    // Leader line from badge to pill when the pill was pushed away from it.
+    const dy = Math.abs((p.y + p.box.h / 2) - p.py);
+    if (dy > 2) {
+      ctx.beginPath();
+      ctx.moveTo(p.px + badgeR * 0.8, p.py);
+      ctx.lineTo(p.x, p.y + p.box.h / 2);
+      ctx.strokeStyle = 'rgba(15,23,42,0.55)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+    drawApnLabel(ctx, p.e.label, p.x + p.box.w / 2, p.y + p.box.h / 2, W, H, pillFont);
+  }
+
+  drawPacketChrome(ctx, W, H, baseZ, (ymin + ymax) / 2);
+  return canvas.toDataURL('image/png');
+}
+
+// Legend (bottom-left), north arrow (top-right), scale bar (bottom-right) —
+// the chrome that makes a composite read as a county assessor packet map.
+function drawPacketChrome(ctx, W, H, z, centerLat) {
+  const font = Math.max(11, W * 0.012);
+  const pad = font * 0.7;
+  const swatch = font * 0.8;
+  ctx.save();
+  ctx.font = `bold ${font}px 'Inter', 'Segoe UI', system-ui, sans-serif`;
+  // --- legend ---
+  const rows = [['Subject', PACKET_SUBJECT.badge], ['Comparable (numbered)', PACKET_COMP.badge]];
+  let textW = 0;
+  for (const [t] of rows) textW = Math.max(textW, ctx.measureText(t).width);
+  const boxW = pad * 2 + swatch + font * 0.6 + textW;
+  const boxH = pad * 2 + rows.length * (font + pad * 0.8);
+  const bx = 14, by = H - 14 - boxH;
+  ctx.fillStyle = 'rgba(255,255,255,0.92)';
+  ctx.strokeStyle = PACKET_INK;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  if (typeof ctx.roundRect === 'function') ctx.roundRect(bx, by, boxW, boxH, 4);
+  else ctx.rect(bx, by, boxW, boxH);
+  ctx.fill();
+  ctx.stroke();
+  rows.forEach(([t, color], i) => {
+    const ry = by + pad + i * (font + pad * 0.8);
+    ctx.fillStyle = color;
+    ctx.fillRect(bx + pad, ry + font * 0.15, swatch, swatch);
+    ctx.fillStyle = PACKET_INK;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillText(t, bx + pad + swatch + font * 0.6, ry);
+  });
+  // --- north arrow ---
+  const nx = W - 34, ny = 18, ah = font * 2.2;
+  ctx.fillStyle = 'rgba(255,255,255,0.92)';
+  ctx.beginPath();
+  if (typeof ctx.roundRect === 'function') ctx.roundRect(nx - font * 0.9, ny - 6, font * 1.8, ah + font + 12, 4);
+  else ctx.rect(nx - font * 0.9, ny - 6, font * 1.8, ah + font + 12);
+  ctx.fill();
+  ctx.strokeStyle = PACKET_INK;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(nx, ny);
+  ctx.lineTo(nx - font * 0.55, ny + ah * 0.62);
+  ctx.lineTo(nx + font * 0.55, ny + ah * 0.62);
+  ctx.closePath();
+  ctx.fillStyle = PACKET_INK;
+  ctx.fill();
+  ctx.font = `bold ${font}px 'Inter', 'Segoe UI', system-ui, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  ctx.fillText('N', nx, ny + ah * 0.62 + 2);
+  // --- scale bar ---
+  const bar = scaleBarFor(z, centerLat, W * 0.18);
+  const barX1 = W - 18, barX0 = barX1 - bar.pixels, barY = H - 22;
+  ctx.fillStyle = 'rgba(255,255,255,0.92)';
+  ctx.beginPath();
+  if (typeof ctx.roundRect === 'function') ctx.roundRect(barX0 - 8, barY - font - 10, bar.pixels + 16, font + 22, 4);
+  else ctx.rect(barX0 - 8, barY - font - 10, bar.pixels + 16, font + 22);
+  ctx.fill();
+  ctx.strokeStyle = PACKET_INK;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(barX0, barY);
+  ctx.lineTo(barX1, barY);
+  ctx.moveTo(barX0, barY - 5);
+  ctx.lineTo(barX0, barY + 5);
+  ctx.moveTo(barX1, barY - 5);
+  ctx.lineTo(barX1, barY + 5);
+  ctx.stroke();
+  ctx.font = `bold ${font}px 'Inter', 'Segoe UI', system-ui, sans-serif`;
+  ctx.fillStyle = PACKET_INK;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'bottom';
+  ctx.fillText(bar.text, (barX0 + barX1) / 2, barY - 4);
+  ctx.restore();
+}
+
 // Session cache of composited data URLs, keyed by sorted APNs + options. The
 // report re-renders on every edit, so caching avoids re-fetching ArcGIS and
 // re-compositing a multi-MB image on each keystroke. Bounded to the most
@@ -445,11 +751,57 @@ export async function compositeParcelMap(apns, opts = {}) {
   return url;
 }
 
-// Geocode a street address through the /api/geocode proxy (same key pattern as
-// /api/staticmap). Returns { lat, lng } for the first result, or null when the
-// proxy is unconfigured / offline / no match. Session-cached per address so
-// repeated report renders don't re-hit the API.
+// Geocode a street address for the comp map. Primary: the /api/geocode proxy
+// (Google, same key pattern as /api/staticmap). Fallback: the keyless ArcGIS
+// World Geocoder (findAddressCandidates), which places out-of-county /
+// address-only comps even when the Google key is referer-restricted or unset —
+// Google answers such keys with HTTP 200 + REQUEST_DENIED (an empty result, not
+// a throw), so the fallback engages automatically and Google takes over again
+// the moment the key is fixed. Returns { lat, lng } for the best match, or null
+// when nothing resolves. Session-cached per address so repeated report renders
+// don't re-hit the APIs.
 const geoCache = new Map();
+
+// California bounding box (mirrors the legacy VBA sanity check): rejects a wild
+// geocode before it can blow the comp-map bbox to globe size. Covers all of
+// California with margin.
+const CA_BBOX = { latMin: 32, latMax: 42, lonMin: -125, lonMax: -114 };
+// Minimum ArcGIS match score (0..100) to trust a candidate; a low score means
+// the geocoder only loosely matched the address. Only applied when a score is
+// present, so a scoreless response is never rejected on this alone.
+const ARC_MIN_SCORE = 60;
+
+// Pure: parse an ArcGIS findAddressCandidates response into { lat, lng } or
+// null, applying the CA bbox + minimum-score gates. Unit-tested.
+export function parseArcGISCandidate(json) {
+  const c = json?.candidates?.[0];
+  if (!c || !c.location) return null;
+  const lng = c.location.x;
+  const lat = c.location.y;
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  if (typeof c.score === 'number' && c.score < ARC_MIN_SCORE) return null;
+  if (lat < CA_BBOX.latMin || lat > CA_BBOX.latMax) return null;
+  if (lng < CA_BBOX.lonMin || lng > CA_BBOX.lonMax) return null;
+  return { lat, lng };
+}
+
+// Keyless ArcGIS World Geocoder fallback (no API key; CORS-enabled for the
+// loopback origin, same direct-fetch pattern as reverseGeocode below). Returns
+// { lat, lng } or null on any failure.
+async function geocodeArcGIS(address, city = '') {
+  const addr = String(address || '').trim();
+  if (!addr) return null;
+  const cty = String(city || '').trim();
+  const q = cty ? `${addr}, ${cty}` : addr;
+  const url = 'https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/'
+    + 'findAddressCandidates?SingleLine=' + encodeURIComponent(q) + '&maxLocations=1&f=json';
+  try {
+    const r = await fetch(url);
+    if (!r.ok) return null;
+    return parseArcGISCandidate(await r.json());
+  } catch { return null; }
+}
+
 export async function geocodeAddress(address, city = '') {
   const addr = String(address || '').trim();
   if (!addr) return null;
@@ -457,6 +809,7 @@ export async function geocodeAddress(address, city = '') {
   const key = `${addr}|${cty}`.toLowerCase();
   if (geoCache.has(key)) return geoCache.get(key);
   const q = cty ? `${addr}, ${cty}` : addr;
+  // Primary: Google via the server-side /api/geocode proxy.
   let loc = null;
   try {
     const r = await fetch('/api/geocode?address=' + encodeURIComponent(q));
@@ -466,33 +819,33 @@ export async function geocodeAddress(address, city = '') {
       if (g && Number.isFinite(g.lat) && Number.isFinite(g.lng)) loc = { lat: g.lat, lng: g.lng };
     }
   } catch { /* offline */ }
+  // Fallback: keyless ArcGIS (out-of-county / address-only comps).
+  if (!loc) loc = await geocodeArcGIS(addr, cty);
   geoCache.set(key, loc);
   return loc;
 }
 
-// Map of Comparable Sales: the subject + every comp in one composite. Parcels
-// with a county APN use their geometry (blue outline + APN label); entries
-// without geometry (address-only comps) are geocoded and drawn as red markers.
-// `items` is an array of { apn, address, city }. Returns a PNG data URL, or
-// null when nothing resolves. Cached on the item list like compositeParcelMap.
-// `opts` (e.g. { padding, street }) is forwarded to compositeRings and folded
-// into the cache key so a different framing/layer never reuses a stale image.
-export async function compositeSalesMap(items, opts = {}) {
+// --- shared sales-entry resolution ------------------------------------------
+// Resolve the subject + comps into ordered map entries: { kind, n, label, addr,
+// rings, point }. Entries with a numeric county APN use their WKT geometry from
+// /api/parcel-data; entries without geometry (address-only comps) are geocoded
+// through /api/geocode and carry a point. Shared by the live Leaflet comp map
+// (initCompMap) and the canvas composite fallback (compositeSalesMap) so both
+// paths resolve anchors identically. Order is preserved (Promise.all results,
+// not completion order) so the subject stays first and comp numbers match the
+// Locations table.
+export async function resolveSalesEntries(items) {
   const list = (items || []).filter((it) =>
     it && (String(it.apn || '').trim() || String(it.address || '').trim()));
-  if (list.length === 0) return null;
-  const key = 'sales|' + list
-    .map((it) => `${String(it.apn || '').trim()}:${String(it.address || '').trim()}`)
-    .join('_') + '|' + (opts.baseWidth ?? 1200) + '|' + (opts.padding ?? 0.4) + '|' + (opts.street ? 'street' : 'imagery');
-  if (!opts.noCache) {
-    const hit = cacheGet(key);
-    if (hit) return hit;
-  }
-  const ringsByApn = [];
-  const points = [];
-  await Promise.all(list.map(async (it) => {
+  if (list.length === 0) return [];
+  const resolved = await Promise.all(list.map(async (it, i) => {
     const apn = String(it.apn || '').trim();
-    const label = apn ? formatApn(apn) : String(it.address || '').trim();
+    const addr = String(it.address || '').trim();
+    const entry = {
+      kind: i === 0 ? 'subject' : 'comp', n: i,
+      label: apn ? formatApn(apn) : addr, addr,
+      rings: null, point: null,
+    };
     if (/^\d+$/.test(apn)) {
       let shape = '';
       try {
@@ -500,14 +853,149 @@ export async function compositeSalesMap(items, opts = {}) {
         if (r.ok) { const j = await r.json(); shape = j.shape || ''; }
       } catch { /* offline */ }
       const rings = parseWktRings(shape);
-      if (rings.length > 0) { ringsByApn.push({ apn, rings }); return; }
+      if (rings.length > 0) { entry.rings = rings; return entry; }
     }
     // No APN geometry (or no APN at all) — fall back to geocoding the address.
     const loc = await geocodeAddress(it.address, it.city);
-    if (loc) points.push({ label, lng: loc.lng, lat: loc.lat });
+    if (loc) { entry.point = { lng: loc.lng, lat: loc.lat }; return entry; }
+    return null;
   }));
-  if (ringsByApn.length === 0 && points.length === 0) return null;
-  const url = await compositeRings(ringsByApn, { ...opts, points });
+  return resolved.filter(Boolean);
+}
+
+// Great-circle distance in km (haversine). Used by sanitizeEntries.
+function haversineKm(a, b) {
+  const R = 6371.0088;
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const dLat = toRad(b[1] - a[1]);
+  const dLng = toRad(b[0] - a[0]);
+  const s = Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(a[1])) * Math.cos(toRad(b[1])) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(s)));
+}
+
+// Median of a numeric array (middle value; average of the two middle values
+// for even lengths). Robust anchor for the outlier filter below.
+function median(nums) {
+  const s = [...nums].sort((a, b) => a - b);
+  const mid = Math.floor(s.length / 2);
+  return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+}
+
+// Guard against the world-map bug class: a single wild coordinate (bad
+// address-only geocode, or an APN whose shape is empty and falls into the
+// geocode path) blows the bbox to globe size. Drop any entry whose anchor
+// (ring centroid or geocoded point) sits farther than `maxKm` from the median
+// anchor — a comp packet never spans more than ~150 km. Pure + unit-tested.
+export function sanitizeEntries(entries, maxKm = 150) {
+  const anchorOf = (e) => {
+    if (e.rings && e.rings.length > 0) return centroid(e.rings);
+    if (e.point) return [e.point.lng, e.point.lat];
+    return null;
+  };
+  const clamp = (a) => [
+    Math.max(-180, Math.min(180, a[0])),
+    Math.max(-90, Math.min(90, a[1])),
+  ];
+  const anchors = [];
+  for (const e of entries || []) {
+    const a = anchorOf(e);
+    if (a && Number.isFinite(a[0]) && Number.isFinite(a[1])) anchors.push(clamp(a));
+  }
+  if (anchors.length === 0) return [];
+  const med = [median(anchors.map((a) => a[0])), median(anchors.map((a) => a[1]))];
+  return (entries || []).filter((e) => {
+    const a = anchorOf(e);
+    if (!a || !Number.isFinite(a[0]) || !Number.isFinite(a[1])) return false;
+    return haversineKm(clamp(a), med) <= maxKm;
+  });
+}
+
+// Great-circle distance from the subject anchor to each entry, in miles.
+// Pure + unit-tested: the Locations table's "Distance from Subject" row reads
+// these. The subject is always 0; a comp without a resolvable anchor (or any
+// entry missing an anchor) reports null so the cell renders an em dash.
+// Reuses the same anchor logic as sanitizeEntries (ring centroid, else the
+// sanitized point), so the reported distance matches the plotted pin.
+export function entryDistancesMiles(entries) {
+  const anchorOf = (e) => {
+    if (e.rings && e.rings.length > 0) return centroid(e.rings);
+    if (e.point && Number.isFinite(e.point.lng) && Number.isFinite(e.point.lat)) {
+      return [e.point.lng, e.point.lat];
+    }
+    return null;
+  };
+  const subj = (entries || []).find((e) => e.kind === 'subject');
+  const sa = subj ? anchorOf(subj) : null;
+  return (entries || []).map((e) => {
+    if (!sa) return null; // no subject anchor — nothing to measure from
+    const a = anchorOf(e);
+    if (!a) return null;
+    return Math.round(haversineKm(sa, a) / 1.609344 * 10) / 10;
+  });
+}
+
+// Distance row source for the report's Locations table: resolves the same
+// subject + comp anchors the map pins use (APN geometry, else geocode) and
+// returns the per-entry great-circle distance from the subject, in miles.
+// Session-cached (bounded LRU) so repeated report renders don't re-hit the
+// parcel-data / geocode endpoints. Returns nulls for entries that never
+// resolve; the caller renders those as an em dash.
+const distCache = new Map();
+const DIST_CACHE_MAX = 12;
+function distCacheKey(items) {
+  return (items || [])
+    .map((it) => `${String(it.apn || '').trim()}|${String(it.address || '').trim()}`)
+    .join(';');
+}
+export async function salesDistancesMiles(items) {
+  const key = distCacheKey(items);
+  if (distCache.has(key)) {
+    const v = distCache.get(key);
+    distCache.delete(key); distCache.set(key, v); // touch (LRU)
+    return v;
+  }
+  let miles = null;
+  try { miles = entryDistancesMiles(sanitizeEntries(await resolveSalesEntries(items))); }
+  catch { miles = null; }
+  if (distCache.has(key)) distCache.delete(key);
+  distCache.set(key, miles);
+  while (distCache.size > DIST_CACHE_MAX) distCache.delete(distCache.keys().next().value);
+  return miles;
+}
+
+// Map of Comparable Sales: the subject + every comp in one composite. The first
+// item is the subject (red outline + "S" badge); the rest are comps numbered 1..N
+// (blue outlines + numbered badges). Entries with a county APN use their
+// geometry; entries without geometry (address-only comps) are geocoded and drawn
+// as colored dots. `items` is an array of { apn, address, city }. Returns a PNG
+// data URL, or null when nothing resolves. Cached on the item list like
+// compositeParcelMap. `opts` (e.g. { padding, street, packet }) is forwarded to
+// the renderer and folded into the cache key so a different framing/layer never
+// reuses a stale image. With `packet: true` the assessor-packet chrome
+// (legend, north arrow, scale bar, badges) is drawn; without it the map keeps
+// the plain outline+label look used by older callers.
+export async function compositeSalesMap(items, opts = {}) {
+  const list = (items || []).filter((it) =>
+    it && (String(it.apn || '').trim() || String(it.address || '').trim()));
+  if (list.length === 0) return null;
+  const key = 'sales|' + list
+    .map((it) => `${String(it.apn || '').trim()}:${String(it.address || '').trim()}`)
+    .join('_') + '|' + (opts.baseWidth ?? 1200) + '|' + (opts.padding ?? 0.4) + '|' +
+    (opts.street ? 'street' : 'imagery') + '|' + (opts.packet ? 'packet' : 'plain') +
+    '|' + (opts.basemap ?? 'google');
+  if (!opts.noCache) {
+    const hit = cacheGet(key);
+    if (hit) return hit;
+  }
+  const entries = sanitizeEntries(await resolveSalesEntries(list));
+  if (entries.length === 0) return null;
+  const url = opts.packet
+    ? await compositePacketMap(entries, opts)
+    : await compositeRings(
+        entries.filter((e) => e.rings).map((e) => ({ apn: e.label, rings: e.rings })),
+        { ...opts, points: entries.filter((e) => e.point).map((e) => ({ label: e.label, ...e.point })) },
+      );
   if (url && !opts.noCache) cacheSet(key, url);
   return url;
 }
@@ -627,6 +1115,176 @@ export function interactiveParcelMap(wkt, apn) {
         zoom: map.getZoom(),
       };
     },
+    destroy: () => {
+      if (ro) { ro.disconnect(); ro = null; }
+      if (map) { try { map.remove(); } catch { /* already removed */ } map = null; }
+    },
+  };
+}
+
+// --- live comparable-sales map (Leaflet) ------------------------------------
+// Assessor-packet comp map for the report's "Map of Comparable Sales" sheet:
+// a live, pan/zoomable Leaflet map (macro parity) with the subject + comps as
+// numbered pins — the identifier ("S" / 1..N) is baked into the marker itself,
+// so labels can never overlap the way floating badges did — fitBounds + a
+// min-zoom floor, and packet
+// chrome (north arrow, scale bar). Basemap is Google roadmap tiles (lyrs=m,
+// no key) — the same road style the canvas composite's Google base uses.
+// Returns a handle { el, destroy, invalidate }
+// or null when Leaflet is unavailable / nothing resolves (caller falls back to
+// the canvas composite).
+// `opts.onTilesReady` fires once the tile grid loads so the sheet can hide its
+// loading caption before print capture.
+const COMP_MIN_ZOOM = 13;    // macro parity: never zoom out past a parcel view
+// Comp-map pin palette: full ROYGBIV cycled by entry number so the subject and
+// every comparable are visually distinct. Index 0 (the subject) is red; comps 1–6
+// take orange, yellow, green, blue, indigo, violet; 7+ wraps back through the
+// spectrum. The fills live in app.css (.comp-pin-c0…c6) — keep the two in sync.
+const COMP_COLORS = ['red', 'orange', 'yellow', 'green', 'blue', 'indigo', 'violet'];
+// Coincident-marker separation. The legacy macro used a fixed ~3 m jitter, but
+// that is sub-pixel at the regional zoom a comp packet usually fits to, so a
+// comp that geocodes onto the subject (or another comp) vanished underneath it.
+// These push any anchor whose pixel distance (at the current zoom) is below
+// COMP_STACK_PX away along a deterministic golden-angle bearing, keeping the
+// visual gap ~constant in pixels at every zoom level.
+const COMP_STACK_PX = 22;          // pin diameter (16 px) + margin: min visual gap
+const COMP_TILE_PX = 256;          // Web-Mercator tile size (Leaflet default)
+const COMP_GOLDEN_ANGLE = 137.508; // deg — fans successive coincident markers apart
+
+// Degrees of longitude per screen pixel at `zoom` (Web-Mercator, 256 px tiles).
+function compDegPerPx(zoom) {
+  return 360 / (COMP_TILE_PX * Math.pow(2, zoom));
+}
+
+// Pure: given base anchors [lng,lat][] and a zoom, return a new [lng,lat][]
+// where any anchor sitting within COMP_STACK_PX of an earlier anchor is pushed
+// away along a deterministic golden-angle bearing so the dots never stack. The
+// offset scales with zoom, so the visual separation stays ~COMP_STACK_PX at
+// every level. Unit-tested.
+export function spreadAnchors(anchors, zoom) {
+  const out = (anchors || []).map((a) => [a[0], a[1]]);
+  if (out.length < 2) return out;
+  const z = Number.isFinite(zoom) ? zoom : COMP_MIN_ZOOM;
+  const dpp = compDegPerPx(z);
+  const stackDeg = COMP_STACK_PX * dpp;
+  let pushed = 0;
+  for (let i = 1; i < out.length; i++) {
+    let stacked = false;
+    for (let j = 0; j < i; j++) {
+      const distPx = Math.hypot(out[i][0] - out[j][0], out[i][1] - out[j][1]) / dpp;
+      if (distPx < COMP_STACK_PX) { stacked = true; break; }
+    }
+    if (stacked) {
+      const ang = ((pushed + 1) * COMP_GOLDEN_ANGLE) * Math.PI / 180;
+      out[i] = [out[i][0] + stackDeg * Math.cos(ang), out[i][1] + stackDeg * Math.sin(ang)];
+      pushed++;
+    }
+  }
+  return out;
+}
+
+export async function initCompMap(container, items, opts = {}) {
+  if (typeof L === 'undefined' || !container) return null;
+  const entries = sanitizeEntries(await resolveSalesEntries(items));
+  if (entries.length === 0) return null;
+
+  const canvas = document.createElement('div');
+  canvas.className = 'comp-map-leaflet';
+  container.appendChild(canvas);
+
+  let map = null;
+  let ro = null;
+  const markers = [];
+
+  const init = () => {
+    if (map) return;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width < 10 || rect.height < 10) return;
+    if (ro) { ro.disconnect(); ro = null; }
+    map = L.map(canvas, { zoomControl: true });
+    const fireReady = () => { if (opts.onTilesReady) opts.onTilesReady(); };
+    // Basemap: Google roadmap tiles (lyrs=m) — the same road style the composite
+    // fallback uses. Raw tile endpoint, no API key; Leaflet loads tiles as <img>,
+    // so no CORS/proxy is involved. NOTE: this map previously ran Google-roadmap
+    // tiles and was moved to Esri after intermittent tile failures; per request
+    // it is back on Google with no auto-fallback.
+    L.tileLayer(
+      'https://mt.google.com/vt/lyrs=m&hl=en&x={x}&y={y}&z={z}',
+      { maxZoom: 19, attribution: 'Map data © Google' }).addTo(map).on('load', fireReady);
+
+    // Pass 1: collect each entry's base anchor (ring centroid / pole of
+    // inaccessibility, or geocoded point) WITHOUT jitter, so the spread below
+    // can separate anchors that resolve to the same spot.
+    const base = [];
+    entries.forEach((e) => {
+      const c = e.rings
+        ? (poleOfInaccessibility(e.rings) || centroid(e.rings))
+        : [e.point.lng, e.point.lat];
+      if (c) base.push(c);
+    });
+    if (base.length === 0) { try { map.remove(); } catch { /* noop */ } map = null; return; }
+
+    // Pass 2: numbered pins (one label per marker, baked into the icon). We
+    // spread coincident anchors apart with `spreadAnchors` at the current zoom
+    // and drop a pin per entry. The subject pin reads "S" (red, larger, white
+    // ring); comp pins read their number — matching the Locations table below
+    // the map — so labels can never overlap.
+    const bounds = [];
+    const place = () => {
+      markers.forEach((m) => { try { map.removeLayer(m); } catch { /* noop */ } });
+      markers.length = 0;
+      bounds.length = 0;
+      const zoom = map.getZoom();
+      const spread = spreadAnchors(base, zoom);
+      entries.forEach((e, i) => {
+        const c = spread[i];
+        if (!c) return;
+        bounds.push([c[1], c[0]]);
+        const subject = e.kind === 'subject';
+        // Rainbow fill keyed to the entry's stable number (subject = 0 = red),
+        // so the pin color always matches its number and its table row.
+        const colorIdx = Math.min(e.n, COMP_COLORS.length - 1);
+        const size = subject ? 22 : 16;
+        const char = subject ? 'S' : String(e.n);
+        const icon = L.divIcon({
+          className: '',
+          html: `<div class="comp-pin comp-pin-c${colorIdx}${subject ? ' comp-pin-subject' : ''}">${char}</div>`,
+          iconSize: [size, size], iconAnchor: [size / 2, size / 2],
+        });
+        const marker = L.marker([c[1], c[0]], { icon, keyboard: false }).addTo(map);
+        marker.bindPopup(`<strong>${e.label}</strong>${e.addr ? ` — ${e.addr}` : ''}`);
+        markers.push(marker);
+      });
+    };
+    place();
+    if (bounds.length === 0) { try { map.remove(); } catch { /* noop */ } map = null; return; }
+    map.fitBounds(L.latLngBounds(bounds), { padding: [20, 20] });
+    // Macro min-zoom floor: a comp packet is never a world view.
+    map.once('zoomend', () => { if (map.getZoom() < COMP_MIN_ZOOM) map.setZoom(COMP_MIN_ZOOM); });
+    // Re-spread coincident markers whenever the zoom changes so the visual gap
+    // stays ~COMP_STACK_PX at every level.
+    map.on('zoomend', () => place());
+
+    // Packet chrome: native scale control + north arrow. (The old VBA comp map
+    // carried no legend; the numbered pins + the self-identifying "S" subject
+    // pin make a fixed color legend redundant, so it is intentionally omitted.)
+    L.control.scale({ imperial: true, metric: false, position: 'bottomright' }).addTo(map);
+    const north = document.createElement('div');
+    north.className = 'comp-map-north';
+    north.textContent = 'N ▲';
+    canvas.appendChild(north);
+
+    map.invalidateSize();
+  };
+  // Same deferred-init pattern as interactiveParcelMap: the container is not
+  // in the DOM (size 0) until the report sheet is attached; init when sized.
+  ro = new ResizeObserver(() => { if (!map) init(); else map.invalidateSize(); });
+  ro.observe(canvas);
+  requestAnimationFrame(init);
+
+  return {
+    el: canvas,
+    invalidate: () => { if (map) map.invalidateSize(); },
     destroy: () => {
       if (ro) { ro.disconnect(); ro = null; }
       if (map) { try { map.remove(); } catch { /* already removed */ } map = null; }

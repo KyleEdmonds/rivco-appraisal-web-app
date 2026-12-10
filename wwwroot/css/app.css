@@ -96,7 +96,12 @@
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
 body {
-  font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  /* 'Segoe UI Variable Text' (Win11) renders markedly better at small sizes
+     than the old static Segoe UI; no webfont is loaded, so 'Inter' (which was
+     never actually available) is dropped rather than kept as a dead first
+     candidate. The forced -webkit-font-smoothing: antialiased was removed: on
+     Windows it overrides ClearType and makes small text look blocky. */
+  font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif;
   background: var(--bg);
   color: var(--text);
   font-size: 12px;
@@ -104,7 +109,6 @@ body {
   flex-direction: column;
   overflow: hidden;
   font-feature-settings: 'tnum' 1;
-  -webkit-font-smoothing: antialiased;
 }
 button { font-family: inherit; }
 input, select, textarea { font-family: inherit; }
@@ -394,8 +398,9 @@ input, select, textarea { font-family: inherit; }
   transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease), color var(--dur) var(--ease);
 }
 .cover-setup .cs-apn-chip-change:hover { background: var(--ind-50); border-color: var(--ind-500); color: var(--ind-700); }
-/* "View Parcel" — prominent navy action, sits just left of the Change button. */
-.cover-setup .cs-apn-chip-view {
+/* "View Parcel" — prominent navy action. Cover APN chip (sits just left of the
+   Change button) and each comp tab's form head reuse the same class. */
+.cs-apn-chip-view {
   flex: 0 0 auto;
   border: 1px solid var(--navy);
   background: var(--navy);
@@ -407,7 +412,10 @@ input, select, textarea { font-family: inherit; }
   border-radius: var(--r-sm);
   transition: background var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
 }
-.cover-setup .cs-apn-chip-view:hover { background: var(--navy-dark); box-shadow: var(--shadow-sm); }
+.cs-apn-chip-view:hover { background: var(--navy-dark); box-shadow: var(--shadow-sm); }
+/* Comp form head is tighter than the cover chip — trim the navy button so it
+   sits comfortably beside the Remove button. */
+.comp-form-head .cs-apn-chip-view { padding: 2px 8px; font-size: 10px; }
 /* WIP dropdown */
 .wip-wrap { position: relative; }
 .wip-menu {
@@ -827,7 +835,9 @@ input, select, textarea { font-family: inherit; }
   border-radius: 0;
   background: var(--navy);
   padding: 4px;
-  height: 36px;
+  /* min-height (not fixed height) so the bar grows instead of clipping when
+     8 tabs wrap on a narrow center pane. */
+  min-height: 36px;
   align-items: center;
   box-shadow: var(--shadow-sm);
 }
@@ -1169,14 +1179,16 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
 
 /* --- sales tab --- */
 .repo-panel { border-bottom: 1px solid var(--line); background: var(--bg-soft); padding: 8px; }
-/* Filter bar: a tidy grid of compact labeled fields (search spans 2 columns). */
+/* Filter bar: a tidy grid of compact labeled fields. */
 .repo-filters { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px 10px; margin-bottom: 8px; }
-.repo-filter-search { grid-column: span 2; }
+.repo-filter-search { grid-column: span 1; }
 .repo-filter { min-width: 0; }
 .repo-filter label { display: block; font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin-bottom: 3px; }
 .repo-filter input { width: 100%; height: 30px; border: 1px solid var(--input-border); border-radius: 0; padding: 0 8px; font-size: 12px; outline: none; background: var(--input-bg); transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease); }
 .repo-filter input:hover { border-color: var(--hover-border); }
 .repo-filter input:focus { border-color: var(--accent); box-shadow: var(--focus-ring); }
+/* Min/Max $/SF only ever need 4 digits — keep these inputs narrow. */
+.repo-filter input[type="number"] { max-width: 72px; }
 .repo-filter select { width: 100%; height: 30px; border: 1px solid var(--input-border); border-radius: 0; padding: 0 8px; font-size: 12px; outline: none; background: var(--input-bg); transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease); }
 .repo-filter select:hover { border-color: var(--hover-border); }
 .repo-filter select:focus { border-color: var(--accent); box-shadow: var(--focus-ring); }
@@ -1264,9 +1276,55 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
   font-size: 10px; font-weight: 700; letter-spacing: 0.06em;
   color: var(--gold); white-space: nowrap;
 }
+/* Selected-comp reorder controls: ▲/▼ swap a comp with its neighbor (the
+   comparables array order is the comp number), with the live "Comp N" badge
+   between them so the appraiser sees exactly which number moves where. */
+.repo-results .comp-row-actions { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.repo-results .comp-order { display: inline-flex; align-items: center; gap: 2px; }
+.repo-results .comp-order-btn { min-width: 20px; padding: 1px 4px; line-height: 1.2; }
+.repo-results .comp-order-btn:disabled { opacity: 0.35; cursor: default; }
+.repo-results .comp-order-num {
+  font-size: 10px; font-weight: 700; letter-spacing: 0.04em; color: var(--gold);
+  white-space: nowrap; min-width: 46px; text-align: center;
+}
+.repo-results .comp-order-none { color: var(--muted-2); }
 .repo-empty { padding: 12px; font-size: 13px; color: var(--muted-2); text-align: center; }
 
+/* Editable sales-comparison grid (Sales tab data-entry view). A faithful
+   duplicate of the report's sales comparison grid (report.js salesSheet): it
+   reuses the shared .sales-grid / .sales-grid-wrap classes so it looks identical
+   to the PDF. The only addition is the .sg-cell input styling below, which makes
+   the Comp cells editable (Excel-style data entry). The wrapper also carries a
+   .sg-edit marker class so refreshSalesGridDerivedLive() can target the form's
+   grid without colliding with the report preview's .sales-grid-wrap. */
+/* Editable cell: the input fills the cell edge-to-edge; its own padding (4px
+   10px) matches the read-only .sales-grid td padding so text stays aligned. */
+.sales-grid td.sg-edit-cell { padding: 0; }
+.sales-grid .sg-cell {
+  width: 100%; box-sizing: border-box; border: 0; background: transparent;
+  padding: 4px 10px; font: inherit; font-variant-numeric: tabular-nums; color: #0f172a;
+}
+/* Numeric inputs stay LEFT-aligned to mirror the report grid: report.js renders
+   every sales-grid cell (subject + comps) as a plain <td> with no text-align, so
+   the PDF is uniformly left-aligned. Right-aligning the editable inputs here made
+   the Subject and Comp columns look misaligned against each other. */
+.sales-grid .sg-cell:focus { outline: 2px solid var(--ind-500); outline-offset: -2px; background: #fff; }
+.sales-grid .sg-cell::placeholder { color: var(--muted-2); }
+
 /* sales comparison grid */
+/* Inline "Recalc" button beside an auto-populated adjustment's row label
+   (Location, Age, …). Ghost style so it reads on the navy .row-label cell;
+   driven by AUTOPOPULATE so a new entry gets a button automatically. The
+   higher-specificity selector overrides the base .btn / .btn.tiny chrome. */
+.sales-grid td.row-label .sg-recalc-btn {
+  margin-left: 6px; vertical-align: middle; height: 18px; padding: 0 7px;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.02em;
+  background: rgba(255,255,255,0.16); border: 1px solid rgba(255,255,255,0.38);
+  color: #fff; border-radius: 3px;
+}
+.sales-grid td.row-label .sg-recalc-btn:hover {
+  background: rgba(255,255,255,0.28); border-color: rgba(255,255,255,0.55);
+}
 .sales-meta { display: flex; justify-content: space-between; margin-bottom: 8px; }
 .sales-meta .sm-item { display: inline-flex; align-items: baseline; gap: 6px; }
 .sales-meta .sm-k { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
@@ -1275,14 +1333,14 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
 /* Fixed layout: the Description column is fixed-width and the Subject + each
    Comp column share the remaining space equally, so every data column is the
    same size. */
-.sales-grid { width: 100%; border-collapse: collapse; font-size: 13px; table-layout: fixed; }
+.sales-grid { width: 100%; border-collapse: collapse; font-size: 14px; table-layout: fixed; }
 .sales-grid thead th {
   position: sticky;
   top: 0;
   z-index: 1;
   background: var(--navy);
   color: #fff;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.04em;
@@ -1296,7 +1354,7 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
 .sales-grid thead th:last-child { border-right: 0; }
 .sales-grid td {
   padding: 4px 10px;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 500;
   color: #0f172a;
   border-bottom: 1px solid rgba(51, 65, 85, 0.3);
@@ -1308,7 +1366,7 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
   transition: background 0.2s ease-in-out;
 }
 .sales-grid td:last-child { border-right: 0; }
-.sales-grid td.row-label { background: var(--navy); color: #fff; font-weight: 600; font-size: 13px; }
+.sales-grid td.row-label { background: var(--navy); color: #fff; font-weight: 600; font-size: 14px; }
 .sales-grid td.subject { background: rgba(30, 41, 59, 0.1); font-weight: 700; }
 .sales-grid tr.stripe td:not(.row-label):not(.subject) { background: rgba(30, 41, 59, 0.05); }
 .sales-grid tr.section-row td {
@@ -1351,6 +1409,23 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
 .sales-correlated .sc-right { font-size: 22px; font-weight: 800; color: var(--navy); font-variant-numeric: tabular-nums; letter-spacing: 0.01em; }
 .sales-remarks { margin-top: 10px; font-size: 14px; color: #334155; }
 .sales-remarks b { font-weight: 600; }
+/* Sales comparison conclusion callout: the short auto-generated paragraph
+   (adjustments applied + indicated value) set below the correlated-value bar.
+   Larger, semi-bold and accented — a gold institutional rule + soft surface —
+   so it reads as a deliberate conclusion rather than fine print. Semi-bold
+   (600) keeps a multi-line paragraph readable while the value bar's 800-weight
+   figure stays the top of the hierarchy. Token-driven; in print --surface-2
+   resolves to white, leaving a clean gold-ruled paragraph. */
+.sales-narrative {
+  margin-top: 10px;
+  padding: 9px 14px;
+  background: var(--surface-2);
+  border-left: 3px solid var(--gold);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.55;
+  color: var(--ink-2);
+}
 
 /* comp sub-tabs */
 .comp-subtabs { display: flex; border-bottom: 1px solid var(--border-soft); overflow-x: auto; overflow-y: visible; }
@@ -1393,7 +1468,7 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
 .staging-toolbar .zoom-pct { font-size: 11px; font-variant-numeric: tabular-nums; color: #cbd5e1; min-width: 40px; text-align: center; }
 .report-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; }
 .report-stack { display: flex; flex-direction: column; align-items: center; gap: 16px; padding: 16px; }
-#report-root { align-items: center; overflow-y: auto; overflow-x: hidden; gap: 16px; padding: 16px; }
+#report-root { align-items: center; overflow-y: auto; overflow-x: hidden; gap: 16px; padding: 16px; overflow-anchor: none; }
 .st-btn {
   height: 28px;
   border: 1px solid #64748b;
@@ -1482,6 +1557,39 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
 .sheet-footer .f-row { display: flex; justify-content: space-between; font-size: 9px; color: #64748b; }
 .sheet-footer .f-conf { margin-top: 4px; text-align: center; font-size: 8px; text-transform: uppercase; letter-spacing: 0.15em; color: #94a3b8; }
 
+/* --- attachment exhibit sheets (CoStar cap-rate / lease-rate comp PDFs) ---
+   Each rasterized PDF page becomes one fixed 8.5x11" sheet appended at the END
+   of the report. The sheet() wrapper supplies the standard masthead + footer;
+   the body holds a compact exhibit-name header and the page image. The image
+   is absolutely positioned to fill a borderless box and scaled with
+   object-fit: contain, so it stays legible, keeps its aspect ratio, and never
+   clips or spills onto a second page (print-safe). Body padding is kept tight
+   so the reproduced page renders as large as possible within the sheet. */
+.sheet-attachment .sheet-body { padding: 8px 12px; }
+.att-page-wrap { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 5px; }
+.att-page-head {
+  flex: 0 0 auto;
+  display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+  border-bottom: 1px solid var(--line); padding-bottom: 4px;
+}
+.att-page-name {
+  font-size: 12px; font-weight: 700; color: var(--navy); letter-spacing: 0.02em;
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.att-page-box {
+  flex: 1 1 auto; min-height: 0; position: relative;
+  background: #fff; overflow: hidden;
+}
+.att-page-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
+/* Placeholder shown while pdf.js rasterizes the pages (transient). */
+.att-placeholder {
+  flex: 1 1 auto; min-height: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+  border: 1px dashed var(--line-strong); background: var(--bg-soft); color: var(--muted);
+}
+.att-placeholder-name { font-size: 13px; font-weight: 700; color: var(--navy); }
+.att-placeholder-note { font-size: 11px; }
+
 /* Final reconciled value callout (reconciliation sheet) — the headline
    number of the report: a clean, soft feature card with a massive,
    heavy, centered emerald figure. */
@@ -1538,20 +1646,9 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
 .report-table tfoot td { font-weight: 700; background: var(--bg); }
 .notes, .narrative { font-size: 11px; color: #475569; margin-top: 8px; line-height: 1.5; }
 
-/* Income capitalization sheet (packet page 11): narrative paragraphs over a
-   bordered reconstructed operating statement, then the truncated market-value
-   conclusion line. Deduction rows print red; subtotal/total rows are bold. */
-.income-narrative { font-size: 12px; line-height: 1.5; color: var(--ink-2); margin: 0 0 10px; }
-.income-stmt { width: 100%; border-collapse: collapse; border: 1px solid var(--navy-dark); margin-top: 6px; }
-.income-stmt td { padding: 7px 12px; border-bottom: 1px solid var(--line-strong); font-size: 12.5px; color: var(--ink); }
-.income-stmt tr:last-child td { border-bottom: 0; }
-.income-stmt td:nth-child(2), .income-stmt td:nth-child(3) { text-align: right; white-space: nowrap; color: var(--ink-3); font-size: 11.5px; }
-.income-stmt td:last-child { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.income-stmt tr.deduct td { color: var(--danger); }
-.income-stmt tr.strong td { font-weight: 700; }
-.income-stmt tr.spacer td { padding: 3px 12px; }
-.income-conclusion { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-top: 14px; font-size: 13px; font-weight: 700; color: var(--ink); }
-.income-conclusion-value { white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* Income capitalization sheet (packet page 11) reuses the shared .sched
+   schedule rows and .narrative paragraph styles (see above) — no dedicated
+   rules needed. */
 
 /* --- cover sheets (case-specific, mirror the county PDF covers) --- */
 .cover { padding: 0; }
@@ -1640,10 +1737,22 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
 .cov-v { font-size: 16px; font-weight: 600; color: #0f172a; font-variant-numeric: tabular-nums; }
 /* Notes body. */
 .cov-notes { font-size: 13px; line-height: 1.6; color: #475569; white-space: pre-wrap; }
-/* Identification grid (subject + comp detail boxes): fixed 120px first column
-   for the APN/parcel number (never wraps), wide second column for the address
-   so it stays on one line, then two even columns for the remaining fields. */
-.cov-grid-id { grid-template-columns: 120px 1.4fr 1fr 1fr; }
+/* Identification grid (subject + comp detail boxes): 6x2 — fixed 120px first
+   column for the APN/parcel number (never wraps), wide second column for the
+   address, two even middle columns, then two narrow columns for the short
+   values (quality/zoning, year built/effective age, age/sale date). */
+.cov-grid-id { grid-template-columns: 120px 1.4fr 1fr 1fr 0.8fr 0.9fr; gap: 8px 14px; }
+/* Condensed identification grids (subject + comp pages): tighter gaps and a
+   14px value line keep the box short so the photos box below absorbs the
+   leftover vertical space. */
+.cov-grid-id .cov-v { font-size: 14px; }
+.cov-grid-id .cov-k { font-size: 9px; letter-spacing: 0.04em; }
+/* Comp-page variant: cols 1-2 hold the short sale date and the dashed parcel
+   number (the longest value there), so they stay narrow; col 3 is widened for
+   the address, col 4 narrowed for the short city/quality, and col 5 sized to
+   fit a nine-figure sale price ($xxx,xxx,xxx). The subject sheet keeps the base
+   template above. */
+.cov-grid-id.comp-id { grid-template-columns: 85px 98px 1.3fr 0.65fr 1fr 1fr; }
 /* Parcel photo — full-width, navy header. Grows to fill the leftover vertical
    space so the cover always fits one page; the image is contained (no crop). */
 .cov-photo { flex: 1 1 auto; min-height: 0; border: 1px solid var(--navy); background: #fff; display: flex; flex-direction: column; }
@@ -1651,6 +1760,33 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
 .cov-photo img { flex: 1; min-height: 0; width: 100%; height: 100%; object-fit: contain; }
 .cov-photo-empty { border-style: dashed; }
 .cov-photo-ph { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; font-size: 12px; color: var(--muted-2); letter-spacing: 0.08em; text-transform: uppercase; }
+
+/* Locations section (Map of Comparable Sales sheet): a navy-header box holding a
+   transposed table — one column per parcel (Subject first, then Comparable 1..N)
+   with a leading label column (Photo / Parcel # / Address / Distance from
+   Subject). Each column reads as a single card next to the numbered map pins
+   above it. Fixed layout keeps columns even at any comp count; the compact card
+   height (vs. one tall row per parcel) keeps the map sheet on one page. */
+.loc-grid { table-layout: fixed; }
+.loc-grid th { text-align: center; }
+.loc-grid td { text-align: center; padding: 3px 5px; }
+/* The label column needs an explicit width: under table-layout: fixed a
+   width: 1% column collapses and nowrap labels overflow into the parcel
+   cells. 118px fits "Distance from Subject" wrapped over two lines. */
+.loc-rowk { text-align: left; white-space: normal; font-size: 9px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted-2); width: 118px; padding: 3px 6px 3px 2px; }
+.loc-apn { font-variant-numeric: tabular-nums; }
+.loc-addr { overflow-wrap: anywhere; }
+.loc-dist { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.loc-cell-thumb { padding: 4px; }
+.loc-cell-thumb img { width: 100%; height: 72px; object-fit: cover; display: block; border: 1px solid var(--navy); }
+.loc-cell-thumb .loc-thumb-ph { height: 72px; display: flex; align-items: center; justify-content: center; font-size: 9px; color: var(--muted-2); letter-spacing: 0.06em; text-transform: uppercase; border: 1px dashed var(--navy); }
+
+/* Sales grid thumbnail row (after the Parcel # row): shows the first image from
+   each parcel's respective report page (subject = subject sheet, comps = detail
+   sheets). Compact thumbnails sized to fit the grid column width. */
+.thumb-row td { padding: 6px 4px; vertical-align: middle; }
+.thumb-row img { width: 100%; max-width: 120px; height: 80px; object-fit: cover; display: block; border: 1px solid var(--navy); margin: 0 auto; }
+.grid-thumb-ph { height: 80px; display: flex; align-items: center; justify-content: center; font-size: 9px; color: var(--muted-2); letter-spacing: 0.06em; text-transform: uppercase; border: 1px dashed var(--navy); max-width: 120px; margin: 0 auto; }
 
 /* Traditional transfer cover — centered address banner, bordered facts
    table, and a bottom row (photo + signature block). Scoped via
@@ -1706,10 +1842,13 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
 /* Subject sheet: a stack of the same unified section boxes as the cover. The
    boxes keep their content size; the last box (the parcel map) grows to absorb
    the leftover vertical space so the sheet always fits one page. */
-.cov-stack { display: flex; flex-direction: column; gap: 16px; height: 100%; }
+.cov-stack { display: flex; flex-direction: column; gap: 12px; height: 100%; }
 .sheet-body .cov-stack { padding: 0; }
 .cov-stack .cov-box:last-child { flex: 1 1 auto; min-height: 0; }
 .cov-stack .cov-box:last-child .cov-body { flex: 1 1 auto; min-height: 0; }
+/* The identification box (first in the stack) gets tighter body padding so
+   the photos box gains the space. */
+.cov-stack .cov-box:first-child .cov-body { padding: 9px 14px; }
 /* Subject photos — stacked vertically, one photo per row, filling the box.
    A single photo is shown full (contained); multiple photos each fill their
    own row (cover). */
@@ -1723,11 +1862,35 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
 .img-cell { width: 100%; display: flex; align-items: center; justify-content: center; border: 1px solid var(--border-soft); background: #fff; margin: 6px 0 10px; padding: 8px; }
 .img-cell img { max-width: 100%; max-height: 460px; object-fit: contain; }
 .img-cell.empty { min-height: 120px; }
-/* Comparable sales map (Map of Comparable Sales sheet): the composite fills
-   the cell; a loading caption shows while the browser composites the image. */
-.comp-map-cell { min-height: 200px; }
+/* Comparable sales map (Map of Comparable Sales sheet): a live Leaflet map
+   fills the cell; a loading caption overlays it until the tile grid is ready.
+   The canvas-composite fallback image keeps the old max-height cap. */
+.comp-map-cell { min-height: 200px; position: relative; }
 .comp-map-cell img { max-height: 560px; }
-.comp-map-loading { color: var(--muted-2); font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; }
+.comp-map-loading { position: absolute; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; background: #fff; color: var(--muted-2); font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; }
+/* Live Leaflet comp map: fixed height matches the old composite budget inside
+   the 8.5×11" sheet so the sheet geometry never changes. */
+.comp-map-leaflet { position: relative; width: 100%; height: 560px; background: var(--bg-soft); }
+/* Numbered comp pins: the identifier (subject = "S", comps = 1..N) lives INSIDE
+   the marker, so labels can never overlap the way the old floating badges did.
+   Each number matches its row in the Locations table below the map. Full ROYGBIV
+   fill keyed to the entry number (see COMP_COLORS in mapimg.js); a white number
+   with a dark halo stays legible on every fill, including yellow. */
+.comp-pin { display: flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 50%; border: 2px solid #111; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4); color: #fff; font: 700 9px/1 'Segoe UI', Arial, sans-serif; text-shadow: 0 0 2px rgba(0, 0, 0, 0.9), 0 1px 1px rgba(0, 0, 0, 0.7); }
+/* Subject pin: larger, red, white ring + dark outer edge so it reads first. */
+.comp-pin-subject { width: 22px; height: 22px; font-size: 11px; border: 2px solid #fff; box-shadow: 0 0 0 2px #111, 0 1px 3px rgba(0, 0, 0, 0.5); }
+/* ROYGBIV fills keyed to the entry number (subject = c0). Comp 1 (orange) and
+   Comp 2 (yellow) are deliberately far apart in hue so adjacent comps never
+   read as the same color at 16 px. Keep in sync with COMP_COLORS (mapimg.js). */
+.comp-pin-c0 { background: #dc2626; }  /* Subject (n=0) — red */
+.comp-pin-c1 { background: #f97316; }  /* Comp 1 — orange */
+.comp-pin-c2 { background: #eab308; }  /* Comp 2 — yellow (dark enough for the white number) */
+.comp-pin-c3 { background: #16a34a; }  /* Comp 3 — green */
+.comp-pin-c4 { background: #2563eb; }  /* Comp 4 — blue */
+.comp-pin-c5 { background: #4f46e5; }  /* Comp 5 — indigo */
+.comp-pin-c6 { background: #9333ea; }  /* Comp 6 — violet */
+/* Packet chrome overlays (pointer-events: none so pan/zoom passes through). */
+.comp-map-north { position: absolute; top: 10px; right: 10px; z-index: 500; pointer-events: none; background: rgba(255, 255, 255, 0.92); border: 1.5px solid #0f172a; border-radius: 4px; padding: 4px 8px; font: 700 12px 'Inter', 'Segoe UI', system-ui, sans-serif; color: #0f172a; }
 .img-cap { color: var(--muted-2); font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; }
 
 /* appeal cover */
@@ -1954,6 +2117,46 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
 .cover-photo-ph { width: 100%; aspect-ratio: 4 / 3; display: flex; align-items: center; justify-content: center; border: 1px dashed var(--border-soft); color: var(--muted-2); font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; }
 .cover-photo-label { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
 
+/* --- attachments tab (supporting PDF exhibits) ---
+   A compact list of per-parcel supporting PDFs (CoStar cap-rate / lease-rate
+   comps, broker packets). Each row: editable title, source badge, cached
+   page-count hint, and view / reorder / remove actions. Sharp-cornered to
+   match the rest of the form UI. */
+.att-list { display: flex; flex-direction: column; gap: 8px; }
+.att-empty {
+  font-size: 12px; color: var(--muted); line-height: 1.5;
+  padding: 12px 14px; border: 1px dashed var(--line-strong); background: var(--bg-soft);
+}
+.att-note { font-size: 11px; color: var(--muted); line-height: 1.4; margin-bottom: 8px; }
+.att-row {
+  display: flex; flex-direction: column; gap: 6px;
+  border: 1px solid var(--line); background: var(--surface-2); padding: 8px 10px;
+}
+.att-title-line { display: flex; align-items: center; gap: 8px; }
+.att-title-label {
+  flex: 0 0 auto; font-size: 10px; font-weight: 700; text-transform: uppercase;
+  letter-spacing: 0.06em; color: var(--muted);
+}
+.att-title {
+  flex: 1 1 auto; min-width: 0;
+  border: 1px solid var(--line-strong); background: #fff; color: var(--text);
+  font-size: 12px; padding: 4px 8px;
+}
+.att-title:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: var(--accent); }
+.att-meta-line { display: flex; align-items: center; gap: 8px; }
+.att-file {
+  flex: 1 1 auto; min-width: 0; font-size: 11px; color: var(--muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.att-badge {
+  flex: 0 0 auto; font-size: 9px; font-weight: 700; text-transform: uppercase;
+  letter-spacing: 0.06em; padding: 2px 6px; border: 1px solid;
+}
+.att-badge.server { color: var(--em-700); border-color: var(--em-200); background: var(--em-50); }
+.att-badge.pending { color: var(--muted); border-color: var(--line-strong); background: var(--bg-soft); }
+.att-pages { flex: 0 0 auto; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.att-actions { flex: 0 0 auto; display: flex; gap: 4px; }
+
 /* outbuilding rows */
 .ob-row { border: 1px solid var(--border-soft); padding: 8px; margin-bottom: 8px; display: flex; flex-direction: column; gap: 8px; }
 .ob-head { display: flex; justify-content: space-between; align-items: center; }
@@ -2039,7 +2242,8 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
   #main, .split, .pane-right { display: block !important; width: 100%; height: auto; background: #fff !important; }
   #report-root { display: block !important; overflow: visible !important; padding: 0 !important; gap: 0 !important; margin: 0 !important; }
   .sheet-scale { width: auto !important; height: auto !important; overflow: visible !important; }
-  .sheet-scale .sheet { transform: none !important; }
+  /* fitSheets() previews via CSS zoom; printing must render at 1:1. */
+  .sheet-scale .sheet { transform: none !important; zoom: 1 !important; }
   .sheet {
     /* !important so the on-screen inline width (816px) set by fitSheets() can
        never override the exact page size and cause the browser to scale.
@@ -2063,14 +2267,29 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
   /* The body clips on screen (fixed 1056px sheet); in print let it grow so
      tall content isn't cut off at the bottom of the page. */
   .sheet-body { overflow: visible !important; }
-  /* Print-only: tighten the sales comparison grid so even a worst-case
-     (~34-row) grid fits exactly one letter page. The on-screen preview keeps
-     its roomier spacing — this only applies when printing / exporting to PDF. */
-  .sales-grid { font-size: 12px; }
-  .sales-grid thead th { padding: 4px 8px; font-size: 12px; }
-  .sales-grid td { padding: 2px 8px; font-size: 12px; }
-  .sales-grid td.row-label { font-size: 12px; }
-  .sales-grid tr.section-row td { padding: 3px 8px; font-size: 12px; }
+  /* Live comp map: never print the loading caption or the interactive zoom
+     control; the map box itself prints as-is (tiles are real <img> DOM). */
+  .comp-map-loading { display: none !important; }
+  .comp-map-leaflet .leaflet-control-zoom { display: none !important; }
+  /* Print-only: tighten the sales comparison sheet so the worst-case (~34-row)
+     grid PLUS the correlated-value bar, conclusion narrative and remarks all fit
+     exactly one letter page. The on-screen preview keeps its roomier spacing —
+     this only applies when printing / exporting to PDF. */
+  .sales-grid { font-size: 11px; }
+  .sales-grid thead th { padding: 3px 6px; font-size: 11px; }
+  .sales-grid td { padding: 1px 6px; font-size: 11px; }
+  .sales-grid td.row-label { font-size: 11px; }
+  .sales-grid tr.section-row td { padding: 2px 6px; font-size: 11px; }
+  /* Thumbnail row: shrink the 80px photos so the grid + notes stay on one page. */
+  .thumb-row td { padding: 2px 4px; }
+  .thumb-row img { height: 44px; max-width: 96px; }
+  .grid-thumb-ph { height: 44px; max-width: 96px; }
+  /* Correlated-value bar, conclusion narrative and remarks: compact in print. */
+  .sales-correlated { padding: 5px 10px; margin-top: 6px; }
+  .sales-correlated .sc-left { font-size: 13px; }
+  .sales-correlated .sc-right { font-size: 17px; }
+  .sales-narrative { margin-top: 6px; padding: 5px 10px; font-size: 11px; line-height: 1.4; }
+  .sheet .notes { margin-top: 6px; font-size: 10.5px; line-height: 1.4; }
   /* --- inputs become clean static text underlined by a thin solid rule --- */
   .inp, .numwrap input, .w-input, .final-field input,
   .cb-date, .landing-date, .cover-setup .cs-date, .tb-d-input {
@@ -2092,7 +2311,6 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
   .sheet .img-cell, .sheet .kv, .sheet .st-facts, .sheet .st-table,
   .sheet .cov-photos, .sheet .tr-photo, .sheet .cov-photo,
   .sheet .subj-summary, .sheet .sales-correlated,
-  .sheet .income-stmt, .sheet .income-conclusion,
   .sheet .pf-callout, .sheet .pf-cards, .sheet .pf-banner,
   .sheet .cov-addr, .sheet .cov-facts {
     page-break-inside: avoid;

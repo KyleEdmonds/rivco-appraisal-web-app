@@ -36,6 +36,14 @@ public class AppraisalData
     public CoverInfo Cover { get; set; } = new();
 
     /// <summary>
+    /// Supporting PDF attachments (cap-rate / lease-rate comps, broker packets).
+    /// Each page is appended to the end of the report as a full 8.5×11" sheet.
+    /// Mirrors the JS createEmptyParcel `attachments: []` default.
+    /// </summary>
+    [JsonPropertyName("attachments")]
+    public List<Attachment> Attachments { get; set; } = new();
+
+    /// <summary>
     /// Creates a new empty appraisal with the same defaults as the JS
     /// createEmptyParcel factory (report date = today, income defaults,
     /// 25/75 income/sales weights, default stipulation categories).
@@ -83,6 +91,8 @@ public class AppraisalData
             {
                 Method = parcel.Sales?.Method ?? baseDoc.Sales.Method,
                 Remarks = parcel.Sales?.Remarks ?? baseDoc.Sales.Remarks,
+                SubjectFinalValue = parcel.Sales?.SubjectFinalValue ?? baseDoc.Sales.SubjectFinalValue,
+                FinalValue = parcel.Sales?.FinalValue ?? baseDoc.Sales.FinalValue,
                 Comparables = parcel.Sales?.Comparables ?? baseDoc.Sales.Comparables,
             },
             Reconciliation = parcel.Reconciliation ?? baseDoc.Reconciliation,
@@ -116,6 +126,9 @@ public class AppraisalData
                 // spread over its default, so missing fields keep defaults).
                 ValueCategories = MergeValueCategories(parcel.Cover?.ValueCategories),
             },
+            // Attachments: carry the provided list through (default = empty).
+            // Mirrors the JS normalizeParcel `attachments` passthrough.
+            Attachments = parcel.Attachments ?? baseDoc.Attachments,
         };
     }
 
