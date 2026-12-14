@@ -1767,8 +1767,8 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
    column reads as a single card next to the numbered map pins above it. Fixed
    layout keeps columns even at any comp count; the compact card height (vs. one
    tall row per parcel) keeps the map sheet on one page. */
-.loc-grid { table-layout: fixed; }
-.loc-grid th { text-align: center; }
+.loc-grid { table-layout: fixed; font-size: 13px; }
+.loc-grid th { text-align: center; font-size: 11px; }
 .loc-grid td { text-align: center; padding: 3px 5px; }
 /* Column + row headers carry the navy bar that used to head the Locations box,
    so the table keeps its own visual anchor without the surrounding box. */
@@ -1778,13 +1778,13 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
 /* The label column needs an explicit width: under table-layout: fixed a
    width: 1% column collapses and nowrap labels overflow into the parcel
    cells. 118px fits "Distance from Subject" wrapped over two lines. */
-.loc-rowk { text-align: left; white-space: normal; font-size: 9px; letter-spacing: 0.04em; text-transform: uppercase; width: 118px; padding: 3px 6px 3px 2px; }
+.loc-rowk { text-align: left; white-space: normal; font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; width: 118px; padding: 3px 6px 3px 2px; }
 .loc-apn { font-variant-numeric: tabular-nums; }
 .loc-addr { overflow-wrap: anywhere; }
 .loc-dist { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .loc-cell-thumb { padding: 4px; }
 .loc-cell-thumb img { width: 100%; height: 72px; object-fit: cover; display: block; border: 1px solid var(--navy); }
-.loc-cell-thumb .loc-thumb-ph { height: 72px; display: flex; align-items: center; justify-content: center; font-size: 9px; color: var(--muted-2); letter-spacing: 0.06em; text-transform: uppercase; border: 1px dashed var(--navy); }
+.loc-cell-thumb .loc-thumb-ph { height: 72px; display: flex; align-items: center; justify-content: center; font-size: 11px; color: var(--muted-2); letter-spacing: 0.06em; text-transform: uppercase; border: 1px dashed var(--navy); }
 
 /* Sales grid thumbnail row (after the Parcel # row): shows the first image from
    each parcel's respective report page (subject = subject sheet, comps = detail
