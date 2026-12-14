@@ -1,10 +1,17 @@
 // ---------------------------------------------------------------------------
 // PhotoRef.cs — photo reference + tenant (county branding) config.
 //
-// Photos are stored as references, never base64 blobs:
-//   { source: "gis" }              → /api/parcel-image/{apn}
-//   { source: "upload", file }     → /api/parcel-photos/{apn}/{file}
-//   { source: "none" }             → explicit no-image (no GIS fallback)
+// Photo lifecycle:
+//   { source: "gis" }                       → /api/parcel-image/{apn}
+//   { source: "upload", dataUrl, file? }    → pending: dataUrl (embedded in WIP
+//                                             records so they render on any PC);
+//                                             at finalize the blob is uploaded to
+//                                             /api/parcel-photos/{apn}/{file} and
+//                                             dataUrl is deleted (main.js
+//                                             flushPendingPhotos)
+//   { source: "map", dataUrl }              → Google static map; stays embedded
+//                                             with the report, never uploaded
+//   { source: "none" }                      → explicit no-image (no GIS fallback)
 // ---------------------------------------------------------------------------
 using System.Text.Json.Serialization;
 
@@ -20,6 +27,12 @@ public class PhotoRef
     /// <summary>Uploaded file name (only when <see cref="Source"/> is "upload").</summary>
     [JsonPropertyName("file")]
     public string? File { get; set; }
+
+    /// <summary>Base64 data URL of a pending photo, embedded in WIP records so
+    /// they render on any PC before finalize uploads the blob to storage and
+    /// strips this field.</summary>
+    [JsonPropertyName("dataUrl")]
+    public string? DataUrl { get; set; }
 
     public static PhotoRef Gis() => new() { Source = "gis" };
     public static PhotoRef Upload(string file) => new() { Source = "upload", File = file };
