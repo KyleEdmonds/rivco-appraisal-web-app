@@ -1485,7 +1485,17 @@ async function renderArchive() {
                 el('td', { class: 'num' }, r.landArea > 0 ? Number(r.landArea).toLocaleString() : '—'),
                 el('td', { class: 'num' }, r.buildingArea > 0 ? Number(r.buildingArea).toLocaleString() : '—'),
                 el('td', { class: 'num' }, archivePerUnit(r)),
-                el('td', {}, el('button', { class: 'btn tiny', onclick: (e) => { e.stopPropagation(); openArchiveDetail(r); } }, 'View')),
+                el('td', {},
+                  el('button', { class: 'btn tiny', onclick: (e) => { e.stopPropagation(); openArchiveDetail(r); } }, 'View'),
+                  // No source appraisal (finalized without one) → no Open button.
+                  r.sourceAppraisalId
+                    ? [' ', el('button', {
+                        class: 'btn tiny',
+                        title: 'Open the appraisal this comp was finalized from',
+                        onclick: (e) => { e.stopPropagation(); openById(r.sourceAppraisalId); },
+                      }, 'Open')]
+                    : null,
+                ),
               )),
         ),
       ),

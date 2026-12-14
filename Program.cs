@@ -288,13 +288,15 @@ app.MapGet("/api/permanent-comps", () =>
 {
     using var conn = Open();
     using var cmd = conn.CreateCommand();
-    cmd.CommandText = "SELECT data FROM permanent_comps ORDER BY created_at DESC";
+    cmd.CommandText = "SELECT source_appraisal_id, data FROM permanent_comps ORDER BY created_at DESC";
     using var reader = cmd.ExecuteReader();
     var list = new List<CompRecord>();
     while (reader.Read())
     {
-        var rec = AppraisalJson.DeserializeComp(reader.GetString(0));
-        if (rec is not null) list.Add(rec);
+        var rec = AppraisalJson.DeserializeComp(reader.GetString(1));
+        if (rec is null) continue;
+        rec.SourceAppraisalId = reader.IsDBNull(0) ? "" : reader.GetString(0);
+        list.Add(rec);
     }
     return Results.Ok(list);
 });

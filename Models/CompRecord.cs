@@ -63,6 +63,12 @@ public class CompRecord
     [JsonPropertyName("subjectApn")]
     public string SubjectApn { get; set; } = "";
 
+    // The appraisal this comp was finalized from, so the archive can reopen it.
+    // Filled in from the permanent_comps column on read rather than from the
+    // stored snapshot, so rows archived before it existed still link up.
+    [JsonPropertyName("sourceAppraisalId")]
+    public string SourceAppraisalId { get; set; } = "";
+
     [JsonPropertyName("photoUrl")]
     public string PhotoUrl { get; set; } = "";
 
