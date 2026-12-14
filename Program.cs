@@ -764,6 +764,7 @@ static CompRecord SnapshotToCompRecord(AppraisalData data, string apn, string? a
         City = p.City,
         SaleDate = completedDate.Length >= 10 ? completedDate[..10] : completedDate,
         Price = finalValue,
+        SalePrice = p.SalePrice,
         Age = yearBuilt > 0 ? Math.Max(0, DateTime.UtcNow.Year - yearBuilt) : 0,
         Quality = imp.Quality,
         Condition = imp.Condition,
@@ -779,6 +780,7 @@ static CompRecord SnapshotToCompRecord(AppraisalData data, string apn, string? a
         // a finalized appraisal is archived for the same document number +
         // effective date.
         DocNumber = p.TransferDocumentNumber,
+        CaseNumber = data.Cover.CaseNumber,
         EffectiveDate = p.EffectiveDate,
         // Case type (transfer | appeal | stipulation | general) so the final
         // archive can be sectioned by case type.

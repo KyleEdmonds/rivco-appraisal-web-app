@@ -23,8 +23,15 @@ public class CompRecord
     [JsonPropertyName("saleDate")]
     public string SaleDate { get; set; } = "";
 
+    // The appraiser's concluded value (cover.totalPosted), i.e. the enrolled
+    // value — not a sale price. Historic name kept for the stored JSON.
     [JsonPropertyName("price")]
     public double Price { get; set; }
+
+    // What the property actually changed hands for (property.salePrice). Zero
+    // for rows archived before this field existed.
+    [JsonPropertyName("salePrice")]
+    public double SalePrice { get; set; }
 
     [JsonPropertyName("age")]
     public int Age { get; set; }
@@ -63,6 +70,10 @@ public class CompRecord
     // finalized appraisal is archived for the same document number + date.
     [JsonPropertyName("docNumber")]
     public string DocNumber { get; set; } = "";
+
+    // Appeal cases carry their case number here instead of a document number.
+    [JsonPropertyName("caseNumber")]
+    public string CaseNumber { get; set; } = "";
 
     [JsonPropertyName("effectiveDate")]
     public string EffectiveDate { get; set; } = "";

@@ -1361,6 +1361,27 @@ function archiveCaseLabel(r) {
   return { transfer: 'Transfer', appeal: 'Appeal', stipulation: 'Stipulation', general: 'General' }[archiveCaseOf(r)] || '—';
 }
 
+// The document number for a transfer, or the case number for an appeal.
+function archiveDocOrAppeal(r) {
+  return r.docNumber || r.caseNumber || '—';
+}
+
+// Enrolled value per unit: $/SF for improved property, $/Acre for vacant land
+// (which has no building area to divide by). The acre variant is suffixed so
+// the column stays honest when the two mix.
+function archivePerUnit(r) {
+  const value = Number(r.price) || 0;
+  if (!(value > 0)) return '—';
+  const vacant = /vacant/i.test(String(r.propertyType || ''));
+  const sf = Number(r.buildingArea) || 0;
+  const acres = Number(r.landArea) || 0;
+  if (!vacant && sf > 0) {
+    return `$${(value / sf).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  }
+  if (acres > 0) return `$${Math.round(value / acres).toLocaleString('en-US')}/ac`;
+  return '—';
+}
+
 // Delete a WIP appraisal from the server, then refresh the archive list.
 // No confirm() dialog: it is unreliable in this browser (auto-cancelled), which
 // made the button appear to do nothing. The button is an explicit, clearly
@@ -1448,10 +1469,10 @@ async function renderArchive() {
         el('span', { class: 'r2-sub' }, `${shown.length} finalized appraisal${shown.length === 1 ? '' : 's'} · permanent comps`),
       ),
       el('table', { class: 'list-table' },
-        el('thead', {}, el('tr', {}, ['APN', 'Address', 'City', 'Report Type', 'Sale Date', 'Price', 'Bldg SF', ''].map((h) => el('th', {}, h)))),
+        el('thead', {}, el('tr', {}, ['APN', 'Address', 'City', 'Report Type', 'Sale Date', 'Enrolled Value', 'Doc/Appeal #', 'Sale Price', 'Acreage', 'Bldg SF', '$/SF', ''].map((h) => el('th', {}, h)))),
         el('tbody', {},
           shown.length === 0
-            ? el('tr', {}, el('td', { colspan: 8 }, 'No appraisals archived yet. Finalize an appraisal to add it here.'))
+            ? el('tr', {}, el('td', { colspan: 12 }, 'No appraisals archived yet. Finalize an appraisal to add it here.'))
             : shown.map((r) => el('tr', { class: 'clickable', onclick: () => openArchiveDetail(r) },
                 el('td', {}, r.apn || '—'),
                 el('td', {}, r.address || '—'),
@@ -1459,7 +1480,11 @@ async function renderArchive() {
                 el('td', {}, archiveCaseLabel(r)),
                 el('td', {}, r.saleDate || '—'),
                 el('td', { class: 'num' }, r.price > 0 ? fmtCurrency(r.price) : '—'),
+                el('td', {}, archiveDocOrAppeal(r)),
+                el('td', { class: 'num' }, r.salePrice > 0 ? fmtCurrency(r.salePrice) : '—'),
+                el('td', { class: 'num' }, r.landArea > 0 ? Number(r.landArea).toLocaleString() : '—'),
                 el('td', { class: 'num' }, r.buildingArea > 0 ? Number(r.buildingArea).toLocaleString() : '—'),
+                el('td', { class: 'num' }, archivePerUnit(r)),
                 el('td', {}, el('button', { class: 'btn tiny', onclick: (e) => { e.stopPropagation(); openArchiveDetail(r); } }, 'View')),
               )),
         ),
@@ -1485,7 +1510,10 @@ function openArchiveDetail(r) {
         pinDetail('Quality', r.quality),
         pinDetail('Condition', r.condition),
         pinDetail('Sale Date', r.saleDate),
-        pinDetail('Price', r.price > 0 ? fmtCurrency(r.price) : '—'),
+        pinDetail('Doc/Appeal #', archiveDocOrAppeal(r)),
+        pinDetail('Sale Price', r.salePrice > 0 ? fmtCurrency(r.salePrice) : '—'),
+        pinDetail('Enrolled Value', r.price > 0 ? fmtCurrency(r.price) : '—'),
+        pinDetail('Enrolled Value / Unit', archivePerUnit(r)),
         pinDetail('Building SF', r.buildingArea > 0 ? Number(r.buildingArea).toLocaleString() : '—'),
         pinDetail('Land (acres)', r.landArea > 0 ? Number(r.landArea).toLocaleString() : '—'),
         pinDetail('Zoning', r.zoning),
