@@ -11,19 +11,8 @@ import {
   resolveSubjectPhotoUrls, resolveCoverPhotoUrl, resolveCompPhotoUrls, photoImg,
   computePortfolioAggregate, reportMode, effectiveAge,
 } from './core.js';
-import { compositeParcelMap, compositeSalesMap, formatApn, initCompMap, salesDistancesMiles } from './mapimg.js';
+import { compositeParcelMap, compositeSalesMap, formatApn, salesDistancesMiles } from './mapimg.js';
 import { ensureAttachmentRendered, getCachedPages } from './attachments.js';
-
-// Live Leaflet comp map instance for the Map of Comparable Sales sheet. The
-// report re-renders on every edit, so mapSheet() destroys the previous handle
-// before building a new sheet (Leaflet tracks window listeners that must be
-// released). The beforeprint hook re-fits the tile grid for the print viewport
-// so printed tiles align with the sheet geometry.
-let activeCompMap = null;
-// Guarded: test/render-check.mjs imports report.js in Node (no DOM).
-if (typeof window !== 'undefined') {
-  window.addEventListener('beforeprint', () => { if (activeCompMap) activeCompMap.invalidate(); });
-}
 
 // Letter page wrapper: navy masthead + body + footer (matches original ReportSheet).
 function reportTitle(d) {
@@ -595,7 +584,7 @@ function salesSheet(d, comp) {
   // the cover's "Date of Transfer") and cash-equivalent sale price.
   bodyRows.push(
     row('Transfer Date', (p.caseType || 'transfer') === 'transfer' && p.effectiveDate ? fmtDate(p.effectiveDate) : '', comps.map((c) => (c.saleDate ? fmtDate(c.saleDate) : '—'))),
-    row('Cash Eq. Sale Price', (p.caseType || 'transfer') === 'transfer' && (p.salePrice || 0) > 0 ? fmtCurrency(p.salePrice) : '', comps.map((c) => (c.price > 0 ? fmtCurrency(c.price) : '—'))),
+    row('Cash Eq. Sale Price', '', comps.map((c) => (c.price > 0 ? fmtCurrency(c.price) : '—'))),
     row('UNADJUSTED VALUE INDICATORS', null, [], { section: true }),
   );
   if (isVacant) {
@@ -1026,16 +1015,13 @@ function compDetailSheets(d) {
   });
 }
 
-// Map of Comparable Sales: a live, pan/zoomable Leaflet comp map (macro
-// parity) in legacy assessor-packet style: road-map base, rainbow dot markers
-// (subject = red, comps cycle orange/yellow/green/blue), permanent
-// "Subject"/"Comp N" de-collided label badges, north arrow, and scale bar.
-// Parcels with a county APN use their geometry;
-// address-only comps are geocoded through /api/geocode and drawn as dots.
-// Auto-regenerates on every report render — no manual step after comps are
-// finalized. If Leaflet is unavailable or nothing resolves, the canvas
-// composite (same sanitized anchors) is the fallback; if that fails too, the
-// Locations table below still lists every parcel.
+// Map of Comparable Sales: a static composite image in legacy assessor-packet
+// style: road-map base, colored parcel outlines (red = subject, blue = comps),
+// numbered badges, de-collided label pills, north arrow, and scale bar.
+// Parcels with a county APN use their geometry; address-only comps are
+// geocoded through /api/geocode and drawn as dots. Auto-regenerates on every
+// report render (cached by item list). If nothing resolves, the Locations
+// table below still lists every parcel.
 function mapSheet(d) {
   const p = d.property;
   const comps = d.sales.comparables || [];
@@ -1043,49 +1029,20 @@ function mapSheet(d) {
     { apn: p.apn, address: p.address, city: p.city, col: 0 },
     ...comps.map((c, i) => ({ apn: c.parcel, address: c.address, city: c.city, col: i + 1 })),
   ].filter((it) => String(it.apn || '').trim() || String(it.address || '').trim());
-  // Destroy the previous live map before this sheet replaces it in the DOM.
-  if (activeCompMap) { activeCompMap.destroy(); activeCompMap = null; }
   const img = el('div', { class: 'img-cell comp-map-cell' },
     el('div', { class: 'comp-map-loading' }, 'Loading comparable sales map…'));
   if (items.length > 0) {
-    // Safety net: if tiles never report ready (fully offline), drop the
-    // caption after 8 s so the sheet never sits on a permanent "Loading…".
-    const capTimer = setTimeout(() => {
-      if (!img.isConnected) return; // re-rendered while loading
-      const cap = img.querySelector('.comp-map-loading');
-      if (cap) cap.remove();
-    }, 8000);
-    initCompMap(img, items, {
-      onTilesReady: () => {
-        clearTimeout(capTimer);
-        if (!img.isConnected) return; // re-rendered while loading
-        const cap = img.querySelector('.comp-map-loading');
-        if (cap) cap.remove();
-      },
-    }).then((handle) => {
-      clearTimeout(capTimer);
-      if (!img.isConnected) { if (handle) handle.destroy(); return; }
-      if (handle) { activeCompMap = handle; return; }
-      // Fallback: canvas composite (same sanitized anchors, packet chrome).
-      compositeSalesMap(items, { padding: 0.10, street: true, packet: true, basemap: 'google' })
-        .then((dataUrl) => {
-          clearTimeout(capTimer);
-          if (!img.isConnected) return;
-          img.replaceChildren(dataUrl
-            ? photoImg(dataUrl, 'Map of comparable sales')
-            : el('div', { class: 'img-cap' }, 'Map unavailable — no parcel geometry or geocoded address'));
-        })
-        .catch(() => {
-          clearTimeout(capTimer);
-          if (!img.isConnected) return;
-          img.replaceChildren(el('div', { class: 'img-cap' }, 'Map unavailable'));
-        });
-    })
-    .catch(() => {
-      clearTimeout(capTimer);
-      if (!img.isConnected) return;
-      img.replaceChildren(el('div', { class: 'img-cap' }, 'Map unavailable'));
-    });
+    compositeSalesMap(items, { padding: 0.10, street: true, packet: true, basemap: 'google' })
+      .then((dataUrl) => {
+        if (!img.isConnected) return;
+        img.replaceChildren(dataUrl
+          ? photoImg(dataUrl, 'Map of comparable sales')
+          : el('div', { class: 'img-cap' }, 'Map unavailable — no parcel geometry or geocoded address'));
+      })
+      .catch(() => {
+        if (!img.isConnected) return;
+        img.replaceChildren(el('div', { class: 'img-cap' }, 'Map unavailable'));
+      });
   } else {
     img.replaceChildren(el('div', { class: 'img-cap' }, 'No map — set parcel numbers or addresses'));
   }

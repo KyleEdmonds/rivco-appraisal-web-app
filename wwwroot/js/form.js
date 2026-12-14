@@ -1987,7 +1987,7 @@ function buildSalesGrid() {
   }
   bodyRows.push(
     row('Transfer Date', isTransfer && p.effectiveDate ? fmtDate(p.effectiveDate) : '', comps.map((c, i) => editCell(c, i, 'saleDate'))),
-    row('Cash Eq. Sale Price', isTransfer && (p.salePrice || 0) > 0 ? fmtCurrency(p.salePrice) : '', comps.map((c, i) => editCell(c, i, 'price', true))),
+    row('Cash Eq. Sale Price', '', comps.map((c, i) => editCell(c, i, 'price', true))),
     row('UNADJUSTED VALUE INDICATORS', null, [], { section: true }),
   );
   if (isVacant) {

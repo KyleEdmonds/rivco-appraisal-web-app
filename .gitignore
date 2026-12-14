@@ -52,3 +52,11 @@ extract_pdf.cjs
 # Large source documents used for manual testing (not repo fixtures)
 test/*.pdf
 
+# Local tooling / scratch (kept on disk, not part of the repo)
+makefile
+happy-local.ps1
+.clinerules
+_verify/
+excel_adjustment_macros.txt
+Book Assignments.PNG
+

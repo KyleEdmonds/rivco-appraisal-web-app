@@ -247,12 +247,16 @@ export function formatApn(apn) {
 // drives the scale bar — or null when the proxy is unconfigured/offline so
 // the caller can fall back to the ArcGIS street tiles.
 async function fetchGoogleBase(W, H, xmin, ymin, xmax, ymax) {
-  const lat = (mercToLat(ymax) + mercToLat(ymin)) / 2;
-  const lng = (mercToLng(xmin) + mercToLng(xmax)) / 2;
-  const z = fitZoom(mercX(xmax) - mercX(xmin), mercY(ymin) - mercY(ymax), W, H, lat);
+  // The extent arrives in Web-Mercator meters (mapExtent already projected it) —
+  // convert back to lng/lat ONCE for the center, and use the meter deltas
+  // directly for the zoom. Re-applying mercX/mercY here would double-project.
+  const lng = mercToLng((xmin + xmax) / 2);
+  const lat = mercToLat((ymin + ymax) / 2);
+  const z = fitZoom(xmax - xmin, ymax - ymin, W, H, lat);
   const k = Math.min(640 / W, 640 / H);
   const sw = Math.max(1, Math.floor(W * k));
   const sh = Math.max(1, Math.floor(H * k));
+  // Google Static Maps expects center=lat,lng — lng-first is a map error.
   const url = '/api/staticmap?center=' + lat.toFixed(6) + ',' + lng.toFixed(6)
     + '&zoom=' + z + '&size=' + sw + 'x' + sh + '&scale=2&maptype=roadmap&format=png';
   let res;
@@ -555,7 +559,7 @@ export async function compositePacketMap(entries, { padding = 0.1, baseWidth = 1
       ctx.fillStyle = col.fill;
       ctx.fill();
       ctx.strokeStyle = col.line;
-      ctx.lineWidth = 3;
+      ctx.lineWidth = 4;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       ctx.stroke();
@@ -564,9 +568,11 @@ export async function compositePacketMap(entries, { padding = 0.1, baseWidth = 1
 
   // Badge + label pill for every entry. Badge anchor: the parcel's pole of
   // inaccessibility (visual center), or the geocoded point for address-only
-  // comps (drawn as a dot in the entry color).
-  const badgeR = Math.max(8, W * 0.0105);
-  const pillFont = Math.max(12, W * 0.0135);
+  // comps (drawn as a dot in the entry color). Sizes are generous because a
+  // county-wide comp packet frames at a low zoom (~10) where the parcels
+  // themselves are sub-pixel — the badges/pills carry the location read.
+  const badgeR = Math.max(14, W * 0.019);
+  const pillFont = Math.max(18, W * 0.023);
   const anchors = usable.map((e) => {
     if (e.point) return { e, c: [e.point.lng, e.point.lat], dot: true };
     const c = poleOfInaccessibility(e.rings) || centroid(e.rings);
@@ -627,7 +633,7 @@ export async function compositePacketMap(entries, { padding = 0.1, baseWidth = 1
 // Legend (bottom-left), north arrow (top-right), scale bar (bottom-right) —
 // the chrome that makes a composite read as a county assessor packet map.
 function drawPacketChrome(ctx, W, H, z, centerLat) {
-  const font = Math.max(11, W * 0.012);
+  const font = Math.max(13, W * 0.0145);
   const pad = font * 0.7;
   const swatch = font * 0.8;
   ctx.save();
