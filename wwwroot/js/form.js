@@ -2174,7 +2174,7 @@ function incomeTab() {
       ),
     ),
     section('Income Notes', null, null, areaField('', 'income.incomeNotes', 3)),
-    chip('Value by Income Approach', 'income.valueByIncome', { emphasis: true }),
+    chip('Value by Income Approach', 'income.valueByIncome', { emphasis: true, fmt: 'curR' }),
   ];
 }
 

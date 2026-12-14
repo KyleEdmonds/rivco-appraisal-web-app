@@ -7,7 +7,7 @@
 import {
   el, refreshTopBar, state, computeAppraisal, hasCostData, hasIncomeData,
   fmtCurrency, fmtCurrencyRounded, fmtNumber, fmtPct, fmtAcresNum, titleCase, normalizeCity, fmtDate, todayISO,
-  floorTo1000, generateReconciliationNarrative,
+  generateReconciliationNarrative,
   resolveSubjectPhotoUrls, resolveCoverPhotoUrl, resolveCompPhotoUrls, photoImg,
   computePortfolioAggregate, reportMode, effectiveAge,
 } from './core.js';
@@ -767,8 +767,8 @@ function schedValueBar(label, value) {
 // paragraphs (intro / analysis / conclusion) in the same .narrative style as
 // the reconciliation. The math itself is unchanged — computeIncome already
 // reproduces the packet's numbers (PGI = GFA × $/SF/mo × 12; V&C = % of PGI;
-// expenses = % of EGI; value = NOI ÷ cap rate). The navy bar truncates to the
-// nearest $1,000 (packet ROUNDDOWN convention).
+// expenses = % of EGI; value = NOI ÷ cap rate). The navy bar shows the exact
+// value plus the rounded figure (nearest $1,000).
 function incomeSection(d, comp) {
   const i = comp.income;
   const inc = d.income;
@@ -777,7 +777,10 @@ function incomeSection(d, comp) {
   const basis = inc.rentType === 'MG' ? 'Modified Gross'
     : inc.rentType === 'FSG' ? 'Full-Service Gross' : 'Triple Net (NNN)';
   const rate = `$${Number(inc.pgiPerSf || 0).toFixed(2)}`;
-  const indicated = fmtCurrency(floorTo1000(i.valueByIncome));
+  // The value bar shows the exact computed value plus the rounded figure
+  // (nearest $1,000, matching the left-pane green bar).
+  const exact = fmtCurrency(i.valueByIncome);
+  const rounded = fmtCurrencyRounded(i.valueByIncome);
   // "as of the … effective date" phrase — omitted entirely when no effective
   // date is set (fmtDate would otherwise render an em dash mid-sentence).
   const effPhrase = d.property.effectiveDate
@@ -802,7 +805,7 @@ function incomeSection(d, comp) {
   if (inc.capRate > 0) {
     sentences.push(`An overall capitalization rate of ${fmtPct(inc.capRate)} was derived from comparable sales and market evidence.`);
   }
-  sentences.push(`The reconstructed operating statement below summarizes the analysis; capitalizing the net operating income indicates a value of ${indicated}.`);
+  sentences.push(`The reconstructed operating statement below summarizes the analysis; capitalizing the net operating income indicates a value of ${rounded}.`);
   // Three-block layout: intro sentence, analysis sentences, closing sentence —
   // each its own paragraph so the breaks survive the print flow.
   const middle = sentences.slice(1, -1);
@@ -824,7 +827,7 @@ function incomeSection(d, comp) {
       grossLease && i.propertyTaxes > 0 ? schedLine(`Less: Property Taxes (${fmtPct(inc.taxRate)})`, `(${fmtCurrency(i.propertyTaxes)})`, { indent: true, neg: true }) : null,
       schedLine('Net Operating Income', fmtCurrency(i.netOperatingIncome)),
       schedLine('Overall Capitalization Rate', fmtPct(inc.capRate)),
-      schedValueBar('Value by Income Approach', indicated),
+      schedValueBar('Value by Income Approach', `${exact} (rounded: ${rounded})`),
     ),
   );
 }
