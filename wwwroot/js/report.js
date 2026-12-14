@@ -1281,9 +1281,7 @@ const attRenderScheduled = new Set();
 function attPageContent(att, pg, i) {
   const label = att.title || att.name || 'Attachment';
   return el('div', { class: 'att-page-wrap' },
-    el('div', { class: 'att-page-head' },
-      el('span', { class: 'att-page-name' }, label),
-    ),
+    heading(label),
     el('div', { class: 'att-page-box' },
       el('img', { class: 'att-page-img', src: pg.dataUrl, alt: `${label} — page ${i + 1}` }),
     ),

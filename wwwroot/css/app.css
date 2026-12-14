@@ -1560,22 +1560,13 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
 /* --- attachment exhibit sheets (CoStar cap-rate / lease-rate comp PDFs) ---
    Each rasterized PDF page becomes one fixed 8.5x11" sheet appended at the END
    of the report. The sheet() wrapper supplies the standard masthead + footer;
-   the body holds a compact exhibit-name header and the page image. The image
-   is absolutely positioned to fill a borderless box and scaled with
+   the body holds the standard .sheet-h exhibit heading and the page image. The
+   image is absolutely positioned to fill a borderless box and scaled with
    object-fit: contain, so it stays legible, keeps its aspect ratio, and never
    clips or spills onto a second page (print-safe). Body padding is kept tight
    so the reproduced page renders as large as possible within the sheet. */
 .sheet-attachment .sheet-body { padding: 8px 12px; }
-.att-page-wrap { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 5px; }
-.att-page-head {
-  flex: 0 0 auto;
-  display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
-  border-bottom: 1px solid var(--line); padding-bottom: 4px;
-}
-.att-page-name {
-  font-size: 12px; font-weight: 700; color: var(--navy); letter-spacing: 0.02em;
-  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
+.att-page-wrap { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 .att-page-box {
   flex: 1 1 auto; min-height: 0; position: relative;
   background: #fff; overflow: hidden;
@@ -1587,7 +1578,7 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
   border: 1px dashed var(--line-strong); background: var(--bg-soft); color: var(--muted);
 }
-.att-placeholder-name { font-size: 13px; font-weight: 700; color: var(--navy); }
+.att-placeholder-name { font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--navy); }
 .att-placeholder-note { font-size: 11px; }
 
 /* Final reconciled value callout (reconciliation sheet) — the headline
