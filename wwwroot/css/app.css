@@ -1178,9 +1178,14 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
 .rent-seg button.active:hover { background: var(--navy-light); }
 
 /* --- sales tab --- */
-.repo-panel { border-bottom: 1px solid var(--line); background: var(--bg-soft); padding: 8px; }
-/* Filter bar: a tidy grid of compact labeled fields. */
-.repo-filters { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px 10px; margin-bottom: 8px; }
+.repo-panel { border-bottom: 1px solid var(--line); background: var(--bg-soft); padding: 8px; container-type: inline-size; }
+/* Filter bar: a tidy grid of compact labeled fields. The date tracks carry the
+   larger weights because a date input needs ~117px rendered to show mm/dd/yyyy
+   plus its calendar icon; below that the bar wraps instead of clipping. */
+.repo-filters { display: grid; grid-template-columns: 1.5fr 1.3fr 1.5fr 1fr 1fr 1.8fr 1.8fr; gap: 6px 10px; margin-bottom: 8px; }
+@container (max-width: 580px) {
+  .repo-filters { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
+}
 .repo-filter-search { grid-column: span 1; }
 .repo-filter { min-width: 0; }
 .repo-filter label { display: block; font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin-bottom: 3px; }
