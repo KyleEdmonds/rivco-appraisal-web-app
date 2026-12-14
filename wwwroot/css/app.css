@@ -2219,6 +2219,12 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
        browser's default is to strip them. */
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
+    /* Print with the static Segoe UI, not the on-screen 'Segoe UI Variable
+       Text'. Skia's PDF backend cannot subset a variable font, so it falls
+       back to Type3 glyph outlines: no embedded font, text that viewers will
+       not select or copy, and strokes that render heavier than the real face.
+       A static face embeds as a proper Type0 subset instead. */
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
   }
   /* Always print the light palette. */
   :root {
