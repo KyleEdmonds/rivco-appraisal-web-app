@@ -139,7 +139,9 @@ A permanent sale comp — the snapshot of a finalized appraisal's subject (or a 
 
 ### Photo references (`PhotoRef`)
 
-`{ source: "gis" | "upload" | "none", file?: string }`. Photos are references, never base64 blobs. Resolution (JS `resolvePhotoUrl`): `gis` → `gis:{apn}` marker, composited in the browser by `mapimg.js` (parcel geometry + Esri imagery); `upload` → `/api/parcel-photos/{apn}/{file}`; `none`/absent → no image. Uploaded photos live under `storage/parcel_photos/{apn}/`.
+`{ source: "gis" | "upload" | "map" | "none", file?: string, dataUrl?: string }`. Photos are references, never base64 blobs. Resolution (JS `resolvePhotoUrl`): `gis` → `gis:{apn}` marker, composited in the browser by `mapimg.js` (parcel geometry + Esri imagery); `upload` → `/api/parcel-photos/{apn}/{file}`; `none`/absent → no image. Uploaded photos live under `storage/parcel_photos/{apn}/`.
+
+A `map` photo is a Google Static Map captured from the parcel's address + city. It is **not** uploaded — the image is re-derivable, so `staticMapUrl(addr, city)` (`core.js`) builds the `/api/staticmap` proxy URL from the address and that same builder is the fallback whenever the ref has no embedded `dataUrl` (refs saved before data URLs were persisted). `googleMapBtn` uses the same builder, so the fetch and the render can't drift.
 
 ### Supporting attachments (`Attachment`)
 

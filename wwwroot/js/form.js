@@ -6,7 +6,7 @@ import {
   el, toast, state, markDirty, computeAppraisal, hasCostData, hasIncomeData,
   fmtCurrency, fmtCurrencyRounded, fmtNumber, fmtPct, fmtAcresNum, fmtDate, fmtDateMDY, normalizeCity, titleCase, api,
   getLocalComps, clearLocalComps, importLocalComps, scheduleAutosave,
-  resolveCoverPhotoUrl, resolvePhotoUrl, resolveCompPhotoUrl, photoImg, rankCompsBySimilarity, defaultLocationAdjustment, locationAdjAfterCityChange,
+  resolveCoverPhotoUrl, resolvePhotoUrl, resolveCompPhotoUrl, staticMapUrl, photoImg, rankCompsBySimilarity, defaultLocationAdjustment, locationAdjAfterCityChange,
   AUTOPOPULATE,
   isPortfolio, selectParcel, addParcel, removeParcel, computePortfolioAggregate,
   setCustomMapView, clearCustomMapView, effectiveAge,
@@ -631,17 +631,8 @@ function googleImagesBtn(getAddr, getCity) {
 function googleMapBtn(getAddr, getCity, addPhoto, label = '🗺 Map') {
   const btn = el('button', { class: 'btn tiny img-mode-btn', title: 'Add a Google map image of the address + city' }, label);
   btn.onclick = async () => {
-    const addr = String(getAddr() || '').trim();
-    const city = String(getCity() || '').trim();
-    if (!addr && !city) { toast('Set an address first', true); return; }
-    const center = [addr, city].filter(Boolean).join(', ');
-    // A red pin at the geocoded address (same location as the center). The
-    // '|' option separators are URL-encoded by encodeURIComponent.
-    const marker = `size:mid|color:0xFF0000|${center}`;
-    const url = '/api/staticmap'
-      + `?center=${encodeURIComponent(center)}`
-      + '&zoom=14&size=560x400&scale=2&maptype=hybrid'
-      + `&markers=${encodeURIComponent(marker)}`;
+    const url = staticMapUrl(getAddr(), getCity());
+    if (!url) { toast('Set an address first', true); return; }
     btn.disabled = true;
     try {
       const r = await fetch(url);

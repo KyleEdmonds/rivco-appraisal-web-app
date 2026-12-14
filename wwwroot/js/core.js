@@ -777,6 +777,20 @@ export function photoImg(url, alt = '') {
   return img;
 }
 
+// --- Google static map ---------------------------------------------------------
+// The /api/staticmap proxy (key stays server-side — see Program.cs) framed on
+// an address + city with a red pin. A 'map' photo is fully determined by the
+// address it was captured from, so this is also its fallback when the embedded
+// data URL is missing.
+export function staticMapUrl(addr, city) {
+  const center = [addr, city].map((v) => String(v ?? '').trim()).filter(Boolean).join(', ');
+  if (!center) return null;
+  return '/api/staticmap'
+    + `?center=${encodeURIComponent(center)}`
+    + '&zoom=14&size=560x400&scale=2&maptype=hybrid'
+    + `&markers=${encodeURIComponent(`size:mid|color:0xFF0000|${center}`)}`;
+}
+
 // --- subject image resolution -------------------------------------------------
 // Resolves a single photo reference to a displayable URL.
 //   { source: "gis" }              → a GIS marker (composited in the browser)
@@ -794,6 +808,9 @@ export function resolvePhotoUrl(data, photo) {
   if (photo.source === 'gis' && p.apn) return gisUrl(p.apn);
   if (photo.source === 'upload' && p.apn && photo.file)
     return `/api/parcel-photos/${encodeURIComponent(p.apn)}/${encodeURIComponent(photo.file)}`;
+  // A 'map' photo with no embedded data URL (saved before data URLs were
+  // persisted) re-derives the same image from the address it was captured from.
+  if (photo.source === 'map') return staticMapUrl(p.address, p.city);
   return null;
 }
 
@@ -869,6 +886,7 @@ export function resolveCompPhotoUrl(comp, photo) {
   if (photo.source === 'gis') return gisUrl(apn);
   if (photo.source === 'upload' && photo.file)
     return `/api/parcel-photos/${encodeURIComponent(apn)}/${encodeURIComponent(photo.file)}`;
+  if (photo.source === 'map') return staticMapUrl(comp.address, comp.city);
   return null;
 }
 
