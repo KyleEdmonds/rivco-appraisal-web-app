@@ -312,25 +312,26 @@ app.MapPost("/api/finalize", async (HttpContext ctx) =>
     var (apn, address, city, reportDate, _, finalValue, caseType) = ExtractSummary(pf);
     if (string.IsNullOrWhiteSpace(apn)) return Results.BadRequest(new { error = "appraisal has no APN" });
 
-    // Canonical SHA-256 of the appraisal content (dedup key, with APN).
-    // Hash the raw request node — not the normalized model — so rows
-    // archived before the typed-model refactor keep deduplicating correctly.
-    var contentHash = Convert.ToHexStringLower(
-        System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Canonicalize(dataNode))));
     var now = DateTime.UtcNow.ToString("o");
+    var comp = SnapshotToCompRecord(pf.MainSubject, apn, address, now, finalValue ?? 0);
+    // Dedup on the comp itself, not the source document: adding photos or
+    // attachments changes the appraisal but not the archived comp.
+    var contentHash = CompFingerprint(comp);
 
     using var conn = Open();
     using (var cmd = conn.CreateCommand())
     {
-        cmd.CommandText = "SELECT id FROM permanent_comps WHERE apn = $apn AND content_hash = $hash";
+        cmd.CommandText = "SELECT id, data FROM permanent_comps WHERE apn = $apn";
         cmd.Parameters.AddWithValue("$apn", apn);
-        cmd.Parameters.AddWithValue("$hash", contentHash);
-        var existing = cmd.ExecuteScalar() as string;
-        if (existing is not null)
-            return Results.Ok(new { success = true, deduplicated = true, existingId = existing, contentHash });
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            var existing = AppraisalJson.DeserializeComp(reader.GetString(1));
+            if (existing is not null && CompFingerprint(existing) == contentHash)
+                return Results.Ok(new { success = true, deduplicated = true, existingId = reader.GetString(0), contentHash });
+        }
     }
 
-    var comp = SnapshotToCompRecord(pf.MainSubject, apn, address, now, finalValue ?? 0);
     var id = Guid.NewGuid().ToString("N");
     using (var cmd = conn.CreateCommand())
     {
@@ -789,6 +790,18 @@ static CompRecord SnapshotToCompRecord(AppraisalData data, string apn, string? a
         CaseType = string.IsNullOrWhiteSpace(p.CaseType) ? "transfer" : p.CaseType,
         // The 12 grid adjustments default to 0 for repository comps.
     };
+}
+
+// Dedup key for a permanent comp: the canonical hash of every field that
+// actually describes the comp. saleDate is the archive timestamp and
+// sourceAppraisalId is filled from the column on read, so both are excluded.
+static string CompFingerprint(CompRecord comp)
+{
+    var node = JsonSerializer.SerializeToNode(comp, AppraisalJson.Options)!.AsObject();
+    node.Remove("saleDate");
+    node.Remove("sourceAppraisalId");
+    return Convert.ToHexStringLower(
+        System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Canonicalize(node))));
 }
 
 static string? Str(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
