@@ -333,17 +333,6 @@ function drawApnLabel(ctx, apn, px, py, W, H, fontSize) {
   ctx.restore();
 }
 
-// Metrics of the pill drawApnLabel() would draw for `text` at `fontSize`
-// (same padding constants), so callers can de-collide pills before drawing.
-function labelBox(ctx, text, fontSize) {
-  ctx.save();
-  ctx.font = `bold ${fontSize}px 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif`;
-  const tw = ctx.measureText(text).width;
-  ctx.restore();
-  const padX = fontSize * 0.29, padY = fontSize * 0.375;
-  return { w: tw + padX * 2, h: fontSize + padY * 2 };
-}
-
 // --- compositing ------------------------------------------------------------
 // The composite renders the SAME ArcGIS tiles the interactive Leaflet map uses
 // (World_Imagery + World_Transportation tile/{z}/{y}/{x}) so the report image
@@ -507,8 +496,7 @@ export async function compositeRings(ringsByApn, { padding = 0.4, baseWidth = 12
 // photo composite, this draws a Google Static Maps road base (via the
 // /api/staticmap proxy; ArcGIS street tiles are the offline fallback) with
 // packet chrome: colored parcel outlines (red = subject, blue = comps),
-// numbered badges, de-collided APN/address label pills, a legend, a north
-// arrow, and a scale bar.
+// numbered badges, a legend, a north arrow, and a scale bar.
 const PACKET_SUBJECT = { line: '#dc2626', fill: 'rgba(220,38,38,0.25)', badge: '#dc2626' };
 const PACKET_COMP = { line: '#2563eb', fill: 'rgba(37,99,235,0.25)', badge: '#2563eb' };
 const PACKET_INK = '#0f172a';
@@ -566,27 +554,18 @@ export async function compositePacketMap(entries, { padding = 0.1, baseWidth = 1
     }
   }
 
-  // Badge + label pill for every entry. Badge anchor: the parcel's pole of
-  // inaccessibility (visual center), or the geocoded point for address-only
-  // comps (drawn as a dot in the entry color). Sizes are generous because a
-  // county-wide comp packet frames at a low zoom (~10) where the parcels
-  // themselves are sub-pixel — the badges/pills carry the location read.
+  // Numbered badge per entry (no text labels — the parcel table on the sheet
+  // carries the APNs). Badge anchor: the parcel's pole of inaccessibility
+  // (visual center), or the geocoded point for address-only comps (drawn as a
+  // dot in the entry color). Sizes are generous because a county-wide comp
+  // packet frames at a low zoom (~10) where the parcels themselves are
+  // sub-pixel — the badges carry the location read.
   const badgeR = Math.max(14, W * 0.019);
-  const pillFont = Math.max(18, W * 0.023);
   const anchors = usable.map((e) => {
     if (e.point) return { e, c: [e.point.lng, e.point.lat], dot: true };
     const c = poleOfInaccessibility(e.rings) || centroid(e.rings);
     return { e, c, dot: false };
   }).filter((a) => a.c);
-  // Measure pills first so stackLabels() can de-collide them before drawing.
-  const pills = anchors.map(({ e, c }) => {
-    const [px, py] = Pt(c);
-    const box = labelBox(ctx, e.label, pillFont);
-    return { e, px, py, box, x: px + badgeR + 5, y: py - box.h / 2 };
-  });
-  const ys = stackLabels(pills.map((p) => ({ x: p.x, y: p.y, w: p.box.w, h: p.box.h })), H);
-  pills.forEach((p, i) => { p.y = ys[i]; });
-  // Badges on top of outlines; pills on top of everything except the chrome.
   for (const a of anchors) {
     const [px, py] = Pt(a.c);
     const col = a.e.kind === 'subject' ? PACKET_SUBJECT : PACKET_COMP;
@@ -612,20 +591,6 @@ export async function compositePacketMap(entries, { padding = 0.1, baseWidth = 1
       ctx.fillText(a.e.kind === 'subject' ? 'S' : String(a.e.n), px, py + badgeR * 0.08);
     }
   }
-  for (const p of pills) {
-    // Leader line from badge to pill when the pill was pushed away from it.
-    const dy = Math.abs((p.y + p.box.h / 2) - p.py);
-    if (dy > 2) {
-      ctx.beginPath();
-      ctx.moveTo(p.px + badgeR * 0.8, p.py);
-      ctx.lineTo(p.x, p.y + p.box.h / 2);
-      ctx.strokeStyle = 'rgba(15,23,42,0.55)';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-    }
-    drawApnLabel(ctx, p.e.label, p.x + p.box.w / 2, p.y + p.box.h / 2, W, H, pillFont);
-  }
-
   drawPacketChrome(ctx, W, H, baseZ, (ymin + ymax) / 2);
   return canvas.toDataURL('image/png');
 }
