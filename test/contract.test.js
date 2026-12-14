@@ -9,7 +9,7 @@
 //     report's shape whenever a computation throws — the original income-key
 //     bug (ZERO_COMPUTED missing keys computeIncome returns) slipped past 24
 //     passing tests because nothing compared the two shapes.
-//  2. totalAssessed's finalValue → weightedValue fallback chain.
+//  2. totalAssessed is the enrolled value (cover.totalPosted) with no fallback.
 //  3. effectiveAge — the single helper shared by form.js and report.js.
 //  4. overallRate's deduction-ratio convention (deductions ÷ PGI), which is
 //     NOT the standard IRV overall rate (NOI ÷ value). Pinned so a future
@@ -33,7 +33,6 @@ function makeData(overrides = {}) {
     cost: { physicalDepreciationPct: 0, functionalDepreciation: 0, economicDepreciation: 0, includeInReport: false },
     income: { rentType: 'NNN', pgiPerSf: 1, vcPct: 5, operatingExpensePct: 30, taxRate: 1.1, capRate: 5 },
     sales: { comparables: [] },
-    reconciliation: { costWeight: 0, incomeWeight: 0, salesWeight: 100, finalValue: 0 },
     cover: { totalPosted: 0 },
     ...overrides,
   };
@@ -53,7 +52,7 @@ test('ZERO_COMPUTED exposes exactly the keys a real computation returns', () => 
   const zero = computeAppraisal({});
   const real = computeAppraisal(makeData());
   assert.deepEqual(Object.keys(zero).sort(), Object.keys(real).sort(), 'top-level');
-  for (const section of ['cost', 'income', 'sales', 'reconciliation']) {
+  for (const section of ['cost', 'income', 'sales']) {
     assert.deepEqual(Object.keys(zero[section]).sort(), Object.keys(real[section]).sort(), section);
   }
 });
@@ -66,26 +65,17 @@ test("ZERO_COMPUTED.income matches computeIncome's return shape exactly", () => 
   assert.deepEqual(Object.keys(zero).sort(), Object.keys(real).sort());
 });
 
-// --- 2. totalAssessed fallback chain ----------------------------------------
+// --- 2. totalAssessed = enrolled value --------------------------------------
 
-test('totalAssessed falls back to the weighted value when finalValue is unset', () => {
+test('totalAssessed is cover.totalPosted with no fallback to computed values', () => {
   const data = makeData({
     sales: { comparables: [{ buildingArea: 1000, price: 100000, city: 'Corona', age: 25, saleDate: '2024-01-01' }] },
-    reconciliation: { costWeight: 0, incomeWeight: 0, salesWeight: 100, finalValue: 0 },
   });
-  const r = computeAppraisal(data);
-  assert.equal(r.reconciliation.weightedValue, 100000);
-  assert.equal(r.totalAssessed, 100000); // roundTo5000(weightedValue)
-});
-
-test('totalAssessed prefers reconciliation.finalValue over the weighted value', () => {
-  const data = makeData({
-    sales: { comparables: [{ buildingArea: 1000, price: 100000, city: 'Corona', age: 25, saleDate: '2024-01-01' }] },
-    reconciliation: { costWeight: 0, incomeWeight: 0, salesWeight: 100, finalValue: 123456 },
-  });
-  const r = computeAppraisal(data);
-  assert.equal(r.reconciliation.weightedValue, 100000);
-  assert.equal(r.totalAssessed, 125000); // roundTo5000(finalValue)
+  const unset = computeAppraisal(data);
+  assert.equal(unset.sales.valueBySales, 100000); // computed value exists...
+  assert.equal(unset.totalAssessed, 0);           // ...but doesn't feed totalAssessed
+  data.cover.totalPosted = 123456;
+  assert.equal(computeAppraisal(data).totalAssessed, 123456);
 });
 
 // --- 3. effectiveAge (shared by form.js + report.js) -------------------------

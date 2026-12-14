@@ -9,7 +9,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  computeAppraisal, computeSales, computeCost, computeIncome, computeReconciliation,
+  computeAppraisal, computeSales, computeCost, computeIncome,
   rankCompsBySimilarity, scoreComp, defaultLocationAdjustment, locationAdjAfterCityChange, cityRank,
   defaultAgeAdjustment, applyMateriality, AUTOPOPULATE,
   fmtCurrency, fmtNumber, fmtPct, fmtAcresNum, fmtCurrencyRounded,
@@ -32,7 +32,6 @@ function makeData(overrides = {}) {
     cost: { physicalDepreciationPct: 0, functionalDepreciation: 0, economicDepreciation: 0, includeInReport: false },
     income: { rentType: 'NNN', pgiPerSf: 0, vcPct: 0, operatingExpensePct: 0, taxRate: 0, capRate: 0 },
     sales: { comparables: [] },
-    reconciliation: { costWeight: 0, incomeWeight: 0, salesWeight: 100, finalValue: 0 },
     cover: { totalPosted: 0 },
     ...overrides,
   };
@@ -198,13 +197,10 @@ test('computeSales uses the appraiser subjectFinalValue as the basis when set (>
   assert.equal(r.valueBySales, 150000);            // 150 $/SF override * 1000 SF
 });
 
-test('computeAppraisal carries the subjectFinalValue override into reconciliation', () => {
-  // The stated goal: the override replaces the sales-comparison value that feeds
-  // reconciliation. salesWeight is 100 in the fixture, so weighted = sales value.
+test('computeAppraisal carries the subjectFinalValue override into the sales value', () => {
   const comp = makeComp({ buildingArea: 1000, price: 100000 });
   const r = computeAppraisal(makeData({ sales: { comparables: [comp], subjectFinalValue: 150 } }));
   assert.equal(r.sales.valueBySales, 150000);
-  assert.equal(r.reconciliation.weightedValue, 150000);
 });
 
 test('computeSales uses the appraiser finalValue (total $) as the sales-comparison value when set (> 0)', () => {
@@ -229,11 +225,10 @@ test('computeSales falls back to the computed value when finalValue is unset or 
   assert.equal(zero.valueBySales, 100000);        // 0 override ⇒ computed value used
 });
 
-test('computeAppraisal carries the finalValue override into reconciliation', () => {
+test('computeAppraisal carries the finalValue override into the sales value', () => {
   const comp = makeComp({ buildingArea: 1000, price: 100000 });
   const r = computeAppraisal(makeData({ sales: { comparables: [comp], finalValue: 250000 } }));
   assert.equal(r.sales.valueBySales, 250000);
-  assert.equal(r.reconciliation.weightedValue, 250000);
 });
 
 test('every AUTOPOPULATE entry exposes label + compute (inline Recalc button contract)', () => {
@@ -250,31 +245,19 @@ test('every AUTOPOPULATE entry exposes label + compute (inline Recalc button con
   }
 });
 
-test('computeReconciliation weights the approaches by their weights', () => {
-  const data = makeData({ sales: { comparables: [makeComp()] } });
-  const cost = computeCost(data);
-  const income = computeIncome(data);
-  const sales = computeSales(data);
-  const r = computeReconciliation(data, cost, income, sales);
-  assert.equal(r.totalWeight, 100);              // only salesWeight is set
-  assert.equal(r.weightedValue, 100000);         // sales value, rounded to 1000
-});
-
-test('computeAppraisal returns a non-zero total for a valid appraisal', () => {
+test('computeAppraisal returns the approach values for a valid appraisal', () => {
   const data = makeData({ sales: { comparables: [makeComp({ buildingArea: 1000, price: 100000 })] } });
   const r = computeAppraisal(data);
   assert.equal(r.sales.count, 1);
   assert.equal(r.sales.valueBySales, 100000);
-  assert.equal(r.reconciliation.weightedValue, 100000);
-  assert.equal(r.totalAssessed, 100000);         // roundTo5000(weightedValue)
   assert.equal(r.landAcres, 1);
 });
 
-test('computeAppraisal prefers the posted total when cover.totalPosted is set', () => {
-  const data = makeData({
-    sales: { comparables: [makeComp()] },
-    cover: { totalPosted: 250000 },
-  });
+test('totalAssessed is the enrolled value (cover.totalPosted) — nothing else', () => {
+  // No fallback to computed values: unset enrolled value ⇒ $0.
+  const data = makeData({ sales: { comparables: [makeComp()] } });
+  assert.equal(computeAppraisal(data).totalAssessed, 0);
+  data.cover.totalPosted = 250000;
   assert.equal(computeAppraisal(data).totalAssessed, 250000);
 });
 
@@ -501,7 +484,6 @@ test('hasCostData is true only when cost data is actually present', () => {
   assert.equal(hasCostData(makeData()), false);
   assert.equal(hasCostData(makeData({ cost: { includeInReport: true } })), true);
   assert.equal(hasCostData(makeData({ cost: { physicalDepreciationPct: 10 } })), true);
-  assert.equal(hasCostData(makeData({ reconciliation: { costWeight: 50 } })), true);
 });
 
 test('hasIncomeData requires both a PGI rate and building area', () => {

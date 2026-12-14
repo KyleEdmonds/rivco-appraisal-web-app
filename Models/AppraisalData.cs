@@ -29,9 +29,6 @@ public class AppraisalData
     [JsonPropertyName("sales")]
     public SalesApproach Sales { get; set; } = new();
 
-    [JsonPropertyName("reconciliation")]
-    public Reconciliation Reconciliation { get; set; } = new();
-
     [JsonPropertyName("cover")]
     public CoverInfo Cover { get; set; } = new();
 
@@ -46,7 +43,7 @@ public class AppraisalData
     /// <summary>
     /// Creates a new empty appraisal with the same defaults as the JS
     /// createEmptyParcel factory (report date = today, income defaults,
-    /// 25/75 income/sales weights, default stipulation categories).
+    /// default stipulation categories).
     /// </summary>
     public static AppraisalData CreateEmpty(string apn)
     {
@@ -95,7 +92,6 @@ public class AppraisalData
                 FinalValue = parcel.Sales?.FinalValue ?? baseDoc.Sales.FinalValue,
                 Comparables = parcel.Sales?.Comparables ?? baseDoc.Sales.Comparables,
             },
-            Reconciliation = parcel.Reconciliation ?? baseDoc.Reconciliation,
             Cover = new CoverInfo
             {
                 TotalPosted = parcel.Cover?.TotalPosted ?? 0,

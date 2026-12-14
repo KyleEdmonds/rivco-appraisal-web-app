@@ -189,3 +189,36 @@ test('report sheets: Locations box spells out Subject / Comparable N with per-co
   const distCells = [...locBox.walk()].filter((n) => n.nodeType === 1 && n._cls.split(/\s+/).includes('loc-dist'));
   assert.equal(distCells.length, 3, 'Locations box has one distance cell per column');
 });
+
+// Income notes lead the income section (right below the "Income Capitalization
+// Approach" header) when populated; nothing renders when the field is empty.
+test('report income page: income notes are the first section when populated', () => {
+  const noteText = 'Rent derived from comparable leases.';
+  const d = mk({ income: { pgiPerSf: 5, capRate: 6, incomeNotes: noteText } });
+  state.data = d;
+  renderReport();
+  const sheets = [...root.children].filter((c) => c._cls.includes('sheet-scale'));
+  const incSheet = sheets.find((s) => (s.attrs['data-section'] || '') === 'income reconciliation');
+  assert.ok(incSheet, 'income + reconciliation sheet present');
+
+  const walk = [...incSheet.walk()];
+  const firstIdx = (cls) => walk.findIndex((n) => n.nodeType === 1 && n._cls.split(/\s+/).includes(cls));
+  const notesIdx = firstIdx('notes');
+  const narrativeIdx = firstIdx('narrative');
+  assert.ok(notesIdx >= 0, 'income notes paragraph present');
+  assert.ok(narrativeIdx >= 0, 'narrative present');
+  // Notes lead the section: they come before the narrative.
+  assert.ok(notesIdx < narrativeIdx, 'notes precede the narrative');
+  assert.ok(textOf(walk[notesIdx]).includes(noteText), 'notes carry the entered text');
+});
+
+test('report income page: no income notes block when the field is empty', () => {
+  const d = mk({ income: { pgiPerSf: 5, capRate: 6, incomeNotes: '' } });
+  state.data = d;
+  renderReport();
+  const sheets = [...root.children].filter((c) => c._cls.includes('sheet-scale'));
+  const incSheet = sheets.find((s) => (s.attrs['data-section'] || '') === 'income reconciliation');
+  assert.ok(incSheet, 'income + reconciliation sheet present');
+  const hasNotes = [...incSheet.walk()].some((n) => n.nodeType === 1 && n._cls.split(/\s+/).includes('notes'));
+  assert.ok(!hasNotes, 'no notes block when income notes are empty');
+});

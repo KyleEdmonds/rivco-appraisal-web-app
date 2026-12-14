@@ -138,8 +138,7 @@ export function hasCostData(data) {
     (data.cost?.includeInReport ?? false) ||
     (data.cost?.physicalDepreciationPct ?? 0) > 0 ||
     (data.cost?.functionalDepreciation ?? 0) > 0 ||
-    (data.cost?.economicDepreciation ?? 0) > 0 ||
-    (data.reconciliation?.costWeight ?? 0) > 0
+    (data.cost?.economicDepreciation ?? 0) > 0
   );
 }
 
@@ -442,29 +441,11 @@ export const AUTOPOPULATE = {
   },
 };
 
-export function computeReconciliation(data, cost, income, sales) {
-  const { costWeight, incomeWeight, salesWeight } = data.reconciliation;
-  const includeCost = hasCostData(data);
-  const includeIncome = hasIncomeData(data);
-  const totalWeight = safe(
-    (includeCost ? costWeight : 0) + (includeIncome ? incomeWeight : 0) + salesWeight,
-  );
-  const weightedValue = totalWeight > 0
-    ? safe(
-        ((includeCost ? cost.valueByCost * costWeight : 0) +
-          (includeIncome ? income.valueByIncome * incomeWeight : 0) +
-          sales.valueBySales * salesWeight) / totalWeight,
-      )
-    : 0;
-  return { totalWeight: round2(totalWeight), weightedValue: roundTo1000(weightedValue) };
-}
-
 const ZERO_COMPUTED = {
   landAcres: 0,
   cost: { costNewImprovements: 0, physicalDepreciation: 0, totalDepreciation: 0, depreciatedCost: 0, valueByCost: 0 },
   income: { totalPgi: 0, vcLoss: 0, effectiveGrossIncome: 0, operatingExpenses: 0, propertyTaxes: 0, overallRate: 0, netOperatingIncome: 0, valueByIncome: 0 },
   sales: { valueBySales: 0, count: 0, correlatedSF: 0, subjectSF: 0 },
-  reconciliation: { totalWeight: 0, weightedValue: 0 },
   totalAssessed: 0,
 };
 
@@ -473,16 +454,13 @@ export function computeAppraisal(data) {
     const cost = computeCost(data);
     const income = computeIncome(data);
     const sales = computeSales(data);
-    const reconciliation = computeReconciliation(data, cost, income, sales);
     const landAcres = data.land.acres > 0 ? data.land.acres : safe(data.land.siteAreaSqFt / SQFT_PER_ACRE);
     return {
       landAcres: round2(landAcres),
-      cost, income, sales, reconciliation,
-      // Total Assessed matches the Enrolled Value (cover.totalPosted) when it's
-      // set; otherwise it falls back to the computed final/weighted value.
-      totalAssessed: safe(data.cover?.totalPosted) > 0
-        ? data.cover.totalPosted
-        : roundTo5000(data.reconciliation.finalValue || reconciliation.weightedValue),
+      cost, income, sales,
+      // Total Assessed is the Enrolled Value (cover.totalPosted) — the final
+      // reconciled value matches it. Blank/$0 when not set.
+      totalAssessed: safe(data.cover?.totalPosted),
     };
   } catch {
     return ZERO_COMPUTED;
@@ -490,13 +468,13 @@ export function computeAppraisal(data) {
 }
 
 // --- portfolio aggregation (pure, defensive — isolates per-parcel failures) ---
-// Sums site/GFA/land/cost/income/sales/weighted/final across the parcels of a
+// Sums site/GFA/land/cost/income/sales/final across the parcels of a
 // multi-parcel appraisal. Per-parcel compute is isolated in try/catch so a
 // corrupt parcel cannot throw and crash the whole portfolio rollup.
 export function computePortfolioAggregate(parcels) {
   const list = Array.isArray(parcels) ? parcels : [];
   let totalSiteSqFt = 0, totalGfa = 0, totalLandValue = 0;
-  let totalCost = 0, totalIncome = 0, totalSales = 0, totalWeighted = 0, totalFinal = 0;
+  let totalCost = 0, totalIncome = 0, totalSales = 0, totalFinal = 0;
   for (const parcel of list) {
     if (!parcel) continue;
     totalSiteSqFt += safe(parcel.land?.siteAreaSqFt);
@@ -509,7 +487,6 @@ export function computePortfolioAggregate(parcels) {
     totalCost += safe(c.cost.valueByCost);
     totalIncome += safe(c.income.valueByIncome);
     totalSales += safe(c.sales.valueBySales);
-    totalWeighted += safe(c.reconciliation.weightedValue);
     totalFinal += safe(c.totalAssessed);
   }
   return {
@@ -522,7 +499,6 @@ export function computePortfolioAggregate(parcels) {
     totalCostValue: round2(totalCost),
     totalIncomeValue: round2(totalIncome),
     totalSalesValue: round2(totalSales),
-    totalWeightedValue: round2(totalWeighted),
     totalFinalValue: round2(totalFinal),
   };
 }
@@ -672,9 +648,6 @@ export function createEmptyParcel(apn) {
     // directly as the sales-comparison value. When > 0 it takes precedence over
     // subjectFinalValue and the computed correlated $/SF in computeSales.
     sales: { remarks: '', subjectFinalValue: 0, finalValue: 0, comparables: [] },
-    reconciliation: {
-      costWeight: 0, incomeWeight: 25, salesWeight: 75, finalValue: 0, rationale: '',
-    },
     cover: {
       // transfer
       totalPosted: 0,
@@ -731,7 +704,6 @@ export function normalizeParcel(parcel) {
       ...base.sales, ...(p.sales ?? {}),
       comparables: Array.isArray(p.sales?.comparables) ? p.sales.comparables : base.sales.comparables,
     },
-    reconciliation: { ...base.reconciliation, ...(p.reconciliation ?? {}) },
     cover: {
       ...base.cover, ...(p.cover ?? {}),
       valueCategories: Array.isArray(p.cover?.valueCategories)

@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// Approaches.cs — the three valuation approaches + reconciliation.
+// Approaches.cs — the three valuation approaches.
 // Mirrors the JS data model (wwwroot/js/core.js createEmptyParcel) 1:1.
 // ---------------------------------------------------------------------------
 using System.Text.Json.Serialization;
@@ -96,23 +96,4 @@ public class SalesApproach
 
     [JsonPropertyName("comparables")]
     public List<ComparableSale> Comparables { get; set; } = new();
-}
-
-/// <summary>Reconciliation of the three approaches into the final value.</summary>
-public class Reconciliation
-{
-    [JsonPropertyName("costWeight")]
-    public int CostWeight { get; set; }
-
-    [JsonPropertyName("incomeWeight")]
-    public int IncomeWeight { get; set; } = 25;
-
-    [JsonPropertyName("salesWeight")]
-    public int SalesWeight { get; set; } = 75;
-
-    [JsonPropertyName("finalValue")]
-    public double FinalValue { get; set; }
-
-    [JsonPropertyName("rationale")]
-    public string Rationale { get; set; } = "";
 }

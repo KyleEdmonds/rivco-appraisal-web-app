@@ -97,10 +97,7 @@ function fmtVal(v, fmt) {
 
 function calcValue(path) {
   if (path === 'effAge') return effectiveAge(state.data);
-  if (path === 'finalValue') {
-    const c = computeAppraisal(state.data);
-    return state.data.reconciliation.finalValue || c.reconciliation.weightedValue;
-  }
+  if (path === 'finalValue') return state.data.cover?.totalPosted || 0;
   if (path === 'landValue') return state.data.land.landValue || 0;
   if (path === 'functionalDep') return state.data.cost.functionalDepreciation || 0;
   if (path === 'economicDep') return state.data.cost.economicDepreciation || 0;

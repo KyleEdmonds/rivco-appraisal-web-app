@@ -715,7 +715,7 @@ static (string? apn, string? address, string? city, string? reportDate, string? 
         string.IsNullOrWhiteSpace(p.City) ? null : p.City,
         string.IsNullOrWhiteSpace(p.ReportDate) ? null : p.ReportDate,
         string.IsNullOrWhiteSpace(p.EffectiveDate) ? null : p.EffectiveDate,
-        data.Reconciliation.FinalValue,
+        data.Cover.TotalPosted,
         string.IsNullOrWhiteSpace(p.CaseType) ? null : p.CaseType);
 }
 

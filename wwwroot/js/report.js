@@ -243,7 +243,6 @@ function transferCover(d, total) {
 // the transfer cover.
 function generalCover(d, total) {
   const p = d.property;
-  const comp = computeAppraisal(d);
   const field = covField;
   const box = covBox;
   const grid = covGrid;
@@ -261,7 +260,7 @@ function generalCover(d, total) {
     field('Client', p.client),
   ]));
 
-  const finalValue = d.reconciliation.finalValue || comp.reconciliation.weightedValue;
+  const finalValue = Number(d.cover?.totalPosted) || 0;
   const valuation = box('Valuation Details', grid([
     field('Effective Date', fmtDate(p.effectiveDate)),
     field('Final Value', finalValue > 0 ? fmtCurrency(finalValue) : '', true),
@@ -809,6 +808,8 @@ function incomeSection(d, comp) {
   const middle = sentences.slice(1, -1);
   return el('div', {},
     heading('Income Capitalization Approach'),
+    // Income notes lead the section when present; nothing renders when empty.
+    inc.incomeNotes ? el('p', { class: 'notes' }, inc.incomeNotes) : null,
     el('p', { class: 'narrative' }, sentences[0]),
     ...(middle.length > 0 ? [el('p', { class: 'narrative' }, middle.join(' '))] : []),
     el('p', { class: 'narrative' }, sentences[sentences.length - 1]),
@@ -825,7 +826,6 @@ function incomeSection(d, comp) {
       schedLine('Overall Capitalization Rate', fmtPct(inc.capRate)),
       schedValueBar('Value by Income Approach', indicated),
     ),
-    inc.incomeNotes ? el('p', { class: 'notes' }, inc.incomeNotes) : null,
   );
 }
 
@@ -854,12 +854,14 @@ function costSection(d, comp) {
 function reconciliationSection(d, comp) {
   const includeCost = hasCostData(d);
   const includeIncome = hasIncomeData(d);
-  const r = d.reconciliation;
+  // The final reconciled value is the enrolled value (cover.totalPosted) —
+  // weighted reconciliation was removed.
+  const finalValue = Number(d.cover?.totalPosted) || 0;
   const narrative = generateReconciliationNarrative({
     costValue: comp.cost.valueByCost, includeCost,
     incomeValue: comp.income.valueByIncome, includeIncome,
     salesValue: comp.sales.valueBySales,
-    finalValue: r.finalValue || comp.reconciliation.weightedValue,
+    finalValue,
   });
   return el('div', {},
     heading('Reconciliation of Value'),
@@ -873,10 +875,9 @@ function reconciliationSection(d, comp) {
     ),
     el('div', { class: 'final-value' },
       el('div', { class: 'final-value-label' }, 'Final Reconciled Market Value'),
-      el('div', { class: 'final-value-num' }, fmtCurrency(r.finalValue || comp.reconciliation.weightedValue)),
+      el('div', { class: 'final-value-num' }, fmtCurrency(finalValue)),
     ),
     narrative ? el('p', { class: 'narrative' }, narrative) : null,
-    r.rationale ? el('p', { class: 'notes' }, r.rationale) : null,
   );
 }
 
