@@ -186,9 +186,14 @@ test('report sheets: Locations table spells out Subject / Comparable N with per-
   }
   // The Distance from Subject row renders one cell per column (Subject + 2
   // Comps). In this offline harness the anchors never resolve, so the async
-  // fill leaves the em-dash placeholders in place.
+  // fill leaves the em-dash placeholders in place. The subject column is
+  // blank — its distance from itself is never printed.
   const distCells = [...locBox.walk()].filter((n) => n.nodeType === 1 && n._cls.split(/\s+/).includes('loc-dist'));
   assert.equal(distCells.length, 3, 'Locations table has one distance cell per column');
+  assert.equal(textOf(distCells[0]), '', 'Subject distance cell is blank');
+  for (const c of distCells.slice(1)) {
+    assert.equal(textOf(c), '—', 'Comp distance cells hold the em-dash placeholder');
+  }
 });
 
 // Income notes lead the income section (right below the "Income Capitalization

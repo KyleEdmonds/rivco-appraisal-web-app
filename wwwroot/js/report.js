@@ -1069,9 +1069,12 @@ function mapSheet(d) {
       alt: `Comp ${i + 1}`,
     })),
   ];
+  // The subject column stays blank: its distance from itself is always 0.0 and
+  // only adds noise. The cell still exists so the fill below can index by
+  // column position.
   const distRow = el('tr', {},
     el('th', { class: 'loc-rowk', scope: 'row' }, 'Distance from Subject'),
-    ...locCols.map(() => el('td', { class: 'loc-dist' }, '—')),
+    ...locCols.map((c, i) => el('td', { class: 'loc-dist' }, i === 0 ? '' : '—')),
   );
   const locTable = el('table', { class: 'report-table loc-grid' },
     el('thead', {}, el('tr', {},
@@ -1102,6 +1105,7 @@ function mapSheet(d) {
       if (!distRow.isConnected || !Array.isArray(miles)) return;
       const cells = distRow.querySelectorAll('td.loc-dist');
       miles.forEach((mi, i) => {
+        if (i === 0) return;
         const cell = cells[i];
         if (cell) cell.textContent = Number.isFinite(mi) ? `${mi.toFixed(1)} mi` : '—';
       });
