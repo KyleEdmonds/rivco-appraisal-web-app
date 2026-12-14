@@ -154,7 +154,7 @@ test('report sheets: each comparable detail sheet carries a comp-N scroll anchor
   }
 });
 
-test('report sheets: Locations box spells out Subject / Comparable N with per-column thumbnails', () => {
+test('report sheets: Locations table spells out Subject / Comparable N with per-column thumbnails', () => {
   const d = mk({});
   d.property.apn = '123-456-789';
   d.property.address = '123 Main St';
@@ -165,10 +165,11 @@ test('report sheets: Locations box spells out Subject / Comparable N with per-co
   ];
   state.data = d;
   renderReport();
-  // The Locations box is the cov-box whose header reads "Locations".
+  // The Locations table renders bare (no surrounding cov-box header bar).
   const boxes = [...root.walk()].filter((n) => n.nodeType === 1 && n._cls.split(/\s+/).includes('cov-box'));
-  const locBox = boxes.find((b) => textOf(b).includes('Locations'));
-  assert.ok(locBox, 'Locations cov-box present');
+  assert.ok(!boxes.some((b) => textOf(b).includes('Locations')), 'Locations cov-box is gone');
+  const locBox = [...root.walk()].find((n) => n.nodeType === 1 && n._cls.split(/\s+/).includes('loc-grid'));
+  assert.ok(locBox, 'Locations table present');
   const txt = textOf(locBox);
   assert.ok(txt.includes('Subject'), 'Locations box labels the subject row');
   assert.ok(txt.includes('Comparable 1'), 'Locations box spells out Comparable 1');
@@ -177,17 +178,17 @@ test('report sheets: Locations box spells out Subject / Comparable N with per-co
   // photos it shows the "No image" placeholder, otherwise the resolved first
   // photo from that page.
   const thumbCells = [...locBox.walk()].filter((n) => n.nodeType === 1 && n._cls.split(/\s+/).includes('loc-cell-thumb'));
-  assert.ok(thumbCells.length === 3, 'Locations box has one thumbnail cell per column (Subject + 2 Comps)');
+  assert.ok(thumbCells.length === 3, 'Locations table has one thumbnail cell per column (Subject + 2 Comps)');
   // A leading label column (loc-rowk) names every row: Photo / Parcel # /
   // Address / Distance from Subject.
   for (const label of ['Photo', 'Parcel #', 'Address', 'Distance from Subject']) {
-    assert.ok(txt.includes(label), `Locations box labels the "${label}" row`);
+    assert.ok(txt.includes(label), `Locations table labels the "${label}" row`);
   }
   // The Distance from Subject row renders one cell per column (Subject + 2
   // Comps). In this offline harness the anchors never resolve, so the async
   // fill leaves the em-dash placeholders in place.
   const distCells = [...locBox.walk()].filter((n) => n.nodeType === 1 && n._cls.split(/\s+/).includes('loc-dist'));
-  assert.equal(distCells.length, 3, 'Locations box has one distance cell per column');
+  assert.equal(distCells.length, 3, 'Locations table has one distance cell per column');
 });
 
 // Income notes lead the income section (right below the "Income Capitalization

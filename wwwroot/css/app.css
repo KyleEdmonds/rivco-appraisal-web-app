@@ -1761,19 +1761,24 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
 .cov-photo-empty { border-style: dashed; }
 .cov-photo-ph { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; font-size: 12px; color: var(--muted-2); letter-spacing: 0.08em; text-transform: uppercase; }
 
-/* Locations section (Map of Comparable Sales sheet): a navy-header box holding a
-   transposed table — one column per parcel (Subject first, then Comparable 1..N)
-   with a leading label column (Photo / Parcel # / Address / Distance from
-   Subject). Each column reads as a single card next to the numbered map pins
-   above it. Fixed layout keeps columns even at any comp count; the compact card
-   height (vs. one tall row per parcel) keeps the map sheet on one page. */
+/* Locations table (Map of Comparable Sales sheet): a bare transposed table —
+   one column per parcel (Subject first, then Comparable 1..N) with a leading
+   label column (Photo / Parcel # / Address / Distance from Subject). Each
+   column reads as a single card next to the numbered map pins above it. Fixed
+   layout keeps columns even at any comp count; the compact card height (vs. one
+   tall row per parcel) keeps the map sheet on one page. */
 .loc-grid { table-layout: fixed; }
 .loc-grid th { text-align: center; }
 .loc-grid td { text-align: center; padding: 3px 5px; }
+/* Column + row headers carry the navy bar that used to head the Locations box,
+   so the table keeps its own visual anchor without the surrounding box. */
+.loc-grid thead th, .loc-grid th.loc-rowk {
+  background: var(--navy); color: #fff; border-color: var(--navy);
+}
 /* The label column needs an explicit width: under table-layout: fixed a
    width: 1% column collapses and nowrap labels overflow into the parcel
    cells. 118px fits "Distance from Subject" wrapped over two lines. */
-.loc-rowk { text-align: left; white-space: normal; font-size: 9px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted-2); width: 118px; padding: 3px 6px 3px 2px; }
+.loc-rowk { text-align: left; white-space: normal; font-size: 9px; letter-spacing: 0.04em; text-transform: uppercase; width: 118px; padding: 3px 6px 3px 2px; }
 .loc-apn { font-variant-numeric: tabular-nums; }
 .loc-addr { overflow-wrap: anywhere; }
 .loc-dist { font-variant-numeric: tabular-nums; white-space: nowrap; }

@@ -1046,12 +1046,12 @@ function mapSheet(d) {
   } else {
     img.replaceChildren(el('div', { class: 'img-cap' }, 'No map — set parcel numbers or addresses'));
   }
-  // Locations: a navy-header box (matching the cover/subject sheets) holding a
-  // transposed table — one column per parcel (Subject first, then Comparable
-  // 1..N) with a leading label column (Photo / Parcel # / Address / Distance
-  // from Subject). Each column reads as a single card next to the numbered map
-  // pins above it (same left→right order as the sales grid). The distance row
-  // is filled asynchronously from the same resolved anchors the map pins use.
+  // Locations: a bare transposed table — one column per parcel (Subject first,
+  // then Comparable 1..N) with a leading label column (Photo / Parcel # /
+  // Address / Distance from Subject). Each column reads as a single card next
+  // to the numbered map pins above it (same left→right order as the sales
+  // grid). The distance row is filled asynchronously from the same resolved
+  // anchors the map pins use.
   const subjPhotos = resolveSubjectPhotoUrls(d);
   const locAddr = (addr, city) => [titleCase(addr), normalizeCity(city)].filter(Boolean).join(', ') || '—';
   const thumbCell = (url, alt) => el('td', { class: 'loc-cell-thumb' },
@@ -1107,11 +1107,10 @@ function mapSheet(d) {
       });
     })
     .catch(() => { /* leave the em dashes */ });
-  const locationsBox = covBox('Locations', locTable);
   return [
     heading('Map of Comparable Sales'),
     img,
-    locationsBox,
+    locTable,
   ];
 }
 
