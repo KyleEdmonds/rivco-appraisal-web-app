@@ -1479,13 +1479,19 @@ export function fitSheets() {
 
 // The sales comparison sheet is pinned to one letter page, so its grid has to
 // fit whatever the body has left after the heading, the correlated-value bar,
-// the conclusion paragraph and the remarks. A full comparable set does not fit
-// at the roomier on-screen spacing, so binary-search the fit factor --sf (the
-// CSS multiplies every grid metric by it) down to the largest value that does
+// the conclusion paragraph and the remarks. Binary-search the fit factor --sf
+// (the CSS multiplies every grid metric by it) for the largest value that does
 // fit. Measured at the sheet's natural 816px width, which is exactly 8.5in at
 // 96dpi, so the same factor holds when the sheet prints. The 0.97 target keeps
 // a hair of slack for the print pass, which lays out in the static Segoe UI
 // face rather than the variable one the preview uses.
+//
+// The search has a hard minimum rather than an arbitrary floor: the sheet clips
+// (overflow: hidden) rather than spill, so stopping the shrink early would
+// silently drop the last rows of the grid. An appraisal report cannot lose
+// comparables to fit a page — if a set is that large it needs capping in the
+// form, not clipping here.
+const SF_MIN = 0.6;
 function fitSalesGrid() {
   const sheet = document.querySelector('#report-root .sheet-sales');
   if (!sheet) return;
@@ -1499,7 +1505,7 @@ function fitSalesGrid() {
   table.style.height = 'auto';
   const fits = () => table.offsetHeight <= wrap.clientHeight * 0.97;
   if (!fits()) {
-    let lo = 0.55, hi = 1;
+    let lo = SF_MIN, hi = 1;
     sheet.style.setProperty('--sf', '1');
     if (!fits()) {
       for (let i = 0; i < 6 && !fits(); i += 1) {
