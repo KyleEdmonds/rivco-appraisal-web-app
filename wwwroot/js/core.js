@@ -1542,20 +1542,30 @@ function normHeader(h) {
 // against the county record; landArea is square feet and landAcres is acres,
 // resolved to one value at parse time.
 const COSTAR_FIELD_MAP = {
-  apn: ['apn', 'apn number', 'apn no', 'parcel number', 'parcel no', 'parcel id', 'parcel', 'assessor parcel number', 'assessor apn', 'pin', 'parcel number apn'],
+  apn: ['apn', 'apn number', 'apn no', 'parcel number', 'parcel number 1 min', 'parcel no', 'parcel id', 'parcel', 'assessor parcel number', 'assessor apn', 'pin', 'parcel number apn'],
   address: ['address', 'street address', 'property address', 'location address', 'site address', 'street', 'location'],
-  city: ['city', 'town'],
+  city: ['city', 'town', 'property city'],
   saleDate: ['sale date', 'date of sale', 'sale date recorded', 'transfer date', 'recordation date', 'closed date', 'sold date', 'date sold'],
   price: ['sale price', 'price', 'sales price', 'purchase price', 'consideration', 'sale amount', 'sale price usd'],
   buildingArea: ['building size', 'building area', 'building sf', 'gross building area', 'gba', 'gross floor area', 'gfa', 'rsa', 'rentable square feet', 'building size sf', 'improvement size', 'total building area'],
-  landArea: ['lot size', 'land size', 'land area', 'lot area', 'site size', 'lot sf', 'land sf', 'site sqft', 'lot sq ft', 'land square feet', 'lot size sf'],
-  landAcres: ['lot size acres', 'land size acres', 'lot acres', 'land acres', 'acres', 'lot size ac', 'land area acres'],
+  landArea: ['lot size', 'land size', 'land area', 'lot area', 'site size', 'lot sf', 'land sf', 'site sqft', 'lot sq ft', 'land square feet', 'lot size sf', 'land area sf'],
+  landAcres: ['lot size acres', 'land size acres', 'lot acres', 'land acres', 'acres', 'lot size ac', 'land area acres', 'land area ac'],
   yearBuilt: ['year built', 'yr built', 'construction year', 'effective year built', 'year'],
+  age: ['age', 'building age', 'effective age'],
+  clearHeight: ['clear height', 'clear height ft', 'clearance', 'clear span'],
   quality: ['quality', 'construction quality', 'build quality'],
   condition: ['condition', 'property condition'],
   zoning: ['zoning', 'zone'],
   propertyType: ['property type', 'type', 'property subtype', 'subtype', 'property use', 'usage'],
 };
+
+// CoStar columns the comp model has no home for. They are recognized — so the
+// import stays quiet about them — but discarded. Derived or listing-only fields:
+// price per SF and cap rate are computed downstream, state is implied by the
+// city, and the rest describe the listing rather than the sale.
+const COSTAR_IGNORED_HEADERS = new Set([
+  'property state', 'price per sf', 'actual cap rate', 'property name', 'number of units',
+]);
 
 // Build a normalized-header -> field index for one export, recording which
 // columns were recognized so the UI can report an unmapped export honestly.
@@ -1567,6 +1577,7 @@ function costarHeaderIndex(rows) {
   for (const header of seen) {
     const nh = normHeader(header);
     if (!nh) continue;
+    if (COSTAR_IGNORED_HEADERS.has(nh)) { matched.add(header); continue; }
     for (const [field, aliases] of Object.entries(COSTAR_FIELD_MAP)) {
       if (byField.has(field)) continue;
       if (aliases.includes(nh)) { byField.set(field, header); matched.add(header); break; }
@@ -1603,6 +1614,8 @@ function costarRowToRecord(row, byField) {
     buildingArea: parseNum(get('buildingArea')),
     landArea: landAcres,
     yearBuilt: parseNum(get('yearBuilt')),
+    age: parseNum(get('age')),
+    clearHeight: parseNum(get('clearHeight')),
     quality: get('quality'),
     condition: get('condition'),
     zoning: get('zoning'),

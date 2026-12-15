@@ -106,6 +106,65 @@ test('parseNum strips currency, thousands separators and units', () => {
   assert.equal(parseNum(null), 0);
 });
 
+// The exact column set CoStar's export picker offers. Every column except the
+// five with no home in the comp model must be recognized.
+const COSTAR_REAL_HEADERS = {
+  'Parcel Number 1 (Min)': '233100005',
+  'Property Address': '8880 Magnolia Ave',
+  'Property City': 'Riverside',
+  'Property State': 'CA',
+  'Property Type': 'Office',
+  'Building SF': '31,400',
+  'Sale Price': '$4,150,000',
+  'Price Per SF': '$132.17',
+  'Sale Date': '03/15/2024',
+  'Actual Cap Rate': '6.75%',
+  'Property Name': 'Magnolia Commerce Park',
+  'Year Built': '1988',
+  'Land Area AC': '2.36',
+  'Land Area SF': '102,802',
+  'Zoning': 'C-2',
+  'Age': '37',
+  'Number of Units': '1',
+  'Clear Height': '28',
+};
+
+test('parseCostarRows reads a real CoStar export column-for-column', () => {
+  const { records } = parseCostarRows([COSTAR_REAL_HEADERS]);
+  assert.equal(records.length, 1);
+  const r = records[0];
+  assert.equal(r.apn, '233100005');                 // "Parcel Number 1 (Min)"
+  assert.equal(r.address, '8880 Magnolia Ave');
+  assert.equal(r.city, 'Riverside');                // "Property City"
+  assert.equal(r.price, 4150000);
+  assert.equal(r.buildingArea, 31400);
+  assert.equal(r.saleDate, '2024-03-15');
+  assert.equal(r.yearBuilt, 1988);
+  assert.equal(r.propertyType, 'Office');
+  assert.equal(r.zoning, 'C-2');
+  assert.equal(r.age, 37);
+  assert.equal(r.clearHeight, 28);
+  assert.ok(Math.abs(r.landArea - 2.36) < 1e-9);    // acres column wins over SF
+});
+
+test('a real export reports no unrecognized columns', () => {
+  const { unmatchedHeaders } = parseCostarRows([COSTAR_REAL_HEADERS]);
+  assert.deepEqual(unmatchedHeaders, []);
+});
+
+test('the acres column wins when both land units are present', () => {
+  const { records } = parseCostarRows([COSTAR_REAL_HEADERS]);
+  assert.ok(Math.abs(records[0].landArea - 2.36) < 1e-9);
+  // Drop the acres column and the SF column takes over.
+  const { records: sfOnly } = parseCostarRows([{ ...COSTAR_REAL_HEADERS, 'Land Area AC': '' }]);
+  assert.ok(Math.abs(sfOnly[0].landArea - 102802 / 43560) < 1e-9);
+});
+
+test('an unrecognized column is still reported', () => {
+  const { unmatchedHeaders } = parseCostarRows([{ ...COSTAR_REAL_HEADERS, 'Broker Comments': 'hot' }]);
+  assert.deepEqual(unmatchedHeaders, ['Broker Comments']);
+});
+
 // A county parcel record shaped like the entries in input/master_parcel_list.json:
 // no City key — the city is the District with its map-book prefix stripped.
 const PARCEL = {
