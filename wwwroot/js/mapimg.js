@@ -501,6 +501,41 @@ const PACKET_SUBJECT = { line: '#dc2626', fill: 'rgba(220,38,38,0.25)', badge: '
 const PACKET_COMP = { line: '#2563eb', fill: 'rgba(37,99,235,0.25)', badge: '#2563eb' };
 const PACKET_INK = '#0f172a';
 
+// Mutates `pts` in place so no two badges land on top of each other. Each point
+// closer than `gap` to an earlier one is pushed away along the vector between
+// them (a golden-angle bearing when they are exactly coincident), then clamped
+// back inside the canvas. Bounded passes keep it cheap and deterministic — the
+// realistic input is five entries.
+function spreadBadgePts(pts, badgeR, W, H, gap = badgeR * 2.2) {
+  if (pts.length < 2) return pts;
+  const margin = badgeR + 6;
+  for (let pass = 0; pass < 6; pass++) {
+    let moved = false;
+    for (let i = 1; i < pts.length; i++) {
+      for (let j = 0; j < i; j++) {
+        let dx = pts[i][0] - pts[j][0];
+        let dy = pts[i][1] - pts[j][1];
+        let d = Math.hypot(dx, dy);
+        if (d >= gap) continue;
+        if (d < 1e-6) {
+          const ang = (i * COMP_GOLDEN_ANGLE) * Math.PI / 180;
+          dx = Math.cos(ang); dy = Math.sin(ang); d = 1;
+        }
+        const push = (gap - d) / d;
+        pts[i][0] += dx * push;
+        pts[i][1] += dy * push;
+        moved = true;
+      }
+    }
+    if (!moved) break;
+  }
+  for (const p of pts) {
+    p[0] = Math.min(W - margin, Math.max(margin, p[0]));
+    p[1] = Math.min(H - margin, Math.max(margin, p[1]));
+  }
+  return pts;
+}
+
 export async function compositePacketMap(entries, { padding = 0.1, baseWidth = 1200, basemap = 'google' } = {}) {
   const usable = entries.filter((e) => (e.rings && e.rings.length > 0) || e.point);
   if (usable.length === 0) return null;
@@ -566,9 +601,22 @@ export async function compositePacketMap(entries, { padding = 0.1, baseWidth = 1
     const c = poleOfInaccessibility(e.rings) || centroid(e.rings);
     return { e, c, dot: false };
   }).filter((a) => a.c);
-  for (const a of anchors) {
-    const [px, py] = Pt(a.c);
+  // Adjacent parcels put their poles of inaccessibility within a few pixels of
+  // each other at a packet zoom, so one badge lands squarely on top of the next
+  // and disappears — a comp that is on the map but unreadable is worse than no
+  // badge, because the reader cannot tell whether it resolved at all. The live
+  // Leaflet map solves this with `spreadAnchors`; here the same separation runs
+  // in this composite's own pixel space, so the gap tracks the badge size
+  // instead of a fixed degree offset that would vanish at a different zoom.
+  const pts = anchors.map((a) => Pt(a.c));
+  spreadBadgePts(pts, badgeR, W, H);
+  // Badge rects go to the chrome pass so the legend can refuse to land on one.
+  const badgeRects = [];
+  anchors.forEach((a, idx) => {
+    const [px, py] = pts[idx];
     const col = a.e.kind === 'subject' ? PACKET_SUBJECT : PACKET_COMP;
+    const r = a.dot ? badgeR * 0.6 : badgeR;
+    badgeRects.push({ x: px - r, y: py - r, w: r * 2, h: r * 2 });
     ctx.beginPath();
     if (a.dot) {
       ctx.arc(px, py, badgeR * 0.6, 0, Math.PI * 2);
@@ -590,16 +638,22 @@ export async function compositePacketMap(entries, { padding = 0.1, baseWidth = 1
       ctx.textBaseline = 'middle';
       ctx.fillText(a.e.kind === 'subject' ? 'S' : String(a.e.n), px, py + badgeR * 0.08);
     }
-  }
+  });
   drawPacketChrome(ctx, W, H, baseZ, (ymin + ymax) / 2,
-    usable.some((e) => e.kind !== 'subject'));
+    usable.some((e) => e.kind !== 'subject'), badgeRects);
   return canvas.toDataURL('image/png');
 }
 
-// Legend (bottom-left), north arrow (top-right), scale bar (bottom-right) —
-// the chrome that makes a composite read as a county assessor packet map.
-// `hasComps` drops the comparable row on subject-only maps (the overview page).
-function drawPacketChrome(ctx, W, H, z, centerLat, hasComps = true) {
+// Legend, north arrow (top-right), scale bar (bottom-right) — the chrome that
+// makes a composite read as a county assessor packet map. `hasComps` drops the
+// comparable row on subject-only maps (the overview page).
+//
+// `badgeRects` are the pixel bounds of every numbered pin. The legend is drawn
+// last and is near-opaque, so a fixed bottom-left slot would bury whichever
+// comps cluster near the subject — and those are exactly the comps a reader
+// cross-references against the table below. The legend therefore takes the
+// first corner that clears both the pins and the other two chrome boxes.
+function drawPacketChrome(ctx, W, H, z, centerLat, hasComps = true, badgeRects = []) {
   const font = Math.max(13, W * 0.0145);
   const pad = font * 0.7;
   const swatch = font * 0.8;
@@ -612,7 +666,26 @@ function drawPacketChrome(ctx, W, H, z, centerLat, hasComps = true) {
   for (const [t] of rows) textW = Math.max(textW, ctx.measureText(t).width);
   const boxW = pad * 2 + swatch + font * 0.6 + textW;
   const boxH = pad * 2 + rows.length * (font + pad * 0.8);
-  const bx = 14, by = H - 14 - boxH;
+  // The north arrow and scale bar keep their packet-standard corners; the
+  // legend yields to them as well as to the pins.
+  const ah = font * 2.2;
+  const northBox = { x: W - 34 - font * 0.9, y: 12, w: font * 1.8, h: ah + font + 12 };
+  const bar = scaleBarFor(z, centerLat, W * 0.18);
+  const barX1 = W - 18, barX0 = barX1 - bar.pixels, barY = H - 22;
+  const scaleBox = { x: barX0 - 8, y: barY - font - 10, w: bar.pixels + 16, h: font + 22 };
+  const inset = 14;
+  const GAP = 6;
+  const clears = (r) => [...badgeRects, northBox, scaleBox].every((o) =>
+    r.x + r.w + GAP <= o.x || o.x + o.w + GAP <= r.x ||
+    r.y + r.h + GAP <= o.y || o.y + o.h + GAP <= r.y);
+  const spots = [
+    { x: inset, y: H - inset - boxH },              // bottom-left: packet default
+    { x: W - inset - boxW, y: H - inset - boxH },   // bottom-right
+    { x: inset, y: inset },                         // top-left
+    { x: W - inset - boxW, y: inset },              // top-right
+  ];
+  const spot = spots.find((s) => clears({ ...s, w: boxW, h: boxH })) || spots[0];
+  const bx = spot.x, by = spot.y;
   ctx.fillStyle = 'rgba(255,255,255,0.92)';
   ctx.strokeStyle = PACKET_INK;
   ctx.lineWidth = 1.5;
@@ -631,7 +704,7 @@ function drawPacketChrome(ctx, W, H, z, centerLat, hasComps = true) {
     ctx.fillText(t, bx + pad + swatch + font * 0.6, ry);
   });
   // --- north arrow ---
-  const nx = W - 34, ny = 18, ah = font * 2.2;
+  const nx = W - 34, ny = 18;
   ctx.fillStyle = 'rgba(255,255,255,0.92)';
   ctx.beginPath();
   if (typeof ctx.roundRect === 'function') ctx.roundRect(nx - font * 0.9, ny - 6, font * 1.8, ah + font + 12, 4);
@@ -652,8 +725,6 @@ function drawPacketChrome(ctx, W, H, z, centerLat, hasComps = true) {
   ctx.textBaseline = 'top';
   ctx.fillText('N', nx, ny + ah * 0.62 + 2);
   // --- scale bar ---
-  const bar = scaleBarFor(z, centerLat, W * 0.18);
-  const barX1 = W - 18, barX0 = barX1 - bar.pixels, barY = H - 22;
   ctx.fillStyle = 'rgba(255,255,255,0.92)';
   ctx.beginPath();
   if (typeof ctx.roundRect === 'function') ctx.roundRect(barX0 - 8, barY - font - 10, bar.pixels + 16, font + 22, 4);
