@@ -1461,7 +1461,17 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
   align-items: center;
 }
 .sales-correlated .sc-left { font-size: 17px; font-weight: 600; color: #1e293b; }
-.sales-correlated .sc-right { font-size: 22px; font-weight: 800; color: var(--navy); font-variant-numeric: tabular-nums; letter-spacing: 0.01em; }
+/* The indicated value is a rate × area product, so it carries cents. The bar
+   stacks the exact product over the whole-dollar figure the report carries
+   forward. The exact line is muted and small so the rounded figure stays the
+   top of the hierarchy; report.js drops it entirely when the two agree. */
+.sales-correlated .sc-right {
+  display: flex; flex-direction: column; align-items: flex-end; gap: 1px;
+  font-size: 22px; font-weight: 800; color: var(--navy);
+  font-variant-numeric: tabular-nums; letter-spacing: 0.01em;
+}
+.sales-correlated .sc-right .sc-exact { font-size: 12px; font-weight: 600; color: var(--muted); }
+.sales-correlated .sc-right .sc-rounded { line-height: 1.1; }
 .sales-remarks { margin-top: 10px; font-size: 14px; color: #334155; }
 .sales-remarks b { font-weight: 600; }
 /* Sales comparison conclusion callout: the short auto-generated paragraph
@@ -1532,6 +1542,7 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
 .sheet.sheet-sales .sales-correlated { padding: calc(6px * var(--sf, 1)) calc(12px * var(--sf, 1)); margin-top: calc(7px * var(--sf, 1)); }
 .sheet.sheet-sales .sales-correlated .sc-left { font-size: calc(15px * var(--sf, 1)); }
 .sheet.sheet-sales .sales-correlated .sc-right { font-size: calc(19px * var(--sf, 1)); }
+.sheet.sheet-sales .sales-correlated .sc-right .sc-exact { font-size: calc(11px * var(--sf, 1)); }
 .sheet.sheet-sales .sales-narrative { margin-top: calc(7px * var(--sf, 1)); padding: calc(6px * var(--sf, 1)) calc(12px * var(--sf, 1)); font-size: calc(11.5px * var(--sf, 1)); line-height: 1.4; }
 .sheet.sheet-sales .notes { margin-top: calc(6px * var(--sf, 1)); font-size: calc(10px * var(--sf, 1)); line-height: 1.4; }
 

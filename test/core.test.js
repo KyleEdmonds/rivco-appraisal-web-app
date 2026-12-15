@@ -14,6 +14,7 @@ import {
   defaultAgeAdjustment, applyMateriality, AUTOPOPULATE,
   fmtCurrency, fmtNumber, fmtPct, fmtAcresNum, fmtCurrencyRounded,
   roundTo1000, roundTo5000, floorTo1000, titleCase, normalizeCity, fmtDate, fmtDateMDY, todayISO, compKey,
+  salesBasisArea, linkSalesValue, fmtCurrencyExact,
   hasCostData, hasIncomeData,
 } from '../wwwroot/js/core.js';
 
@@ -554,4 +555,48 @@ test('re-opening a saved appraisal focuses its existing tab', () => {
   const again = addTab({ id: 'saved-1', apn: '333' });
   assert.equal(again.key, t.key, 'no duplicate tab');
   assert.equal(workspace.tabs.length, 1);
+});
+
+// --- sales value link ------------------------------------------------------
+
+const parcelWith = (improvements, land) => ({ improvements: { primary: improvements }, land });
+
+test('the sales basis is building area, or site area for vacant land', () => {
+  const d = parcelWith({ type: 'Retail', grossFloorArea: 2000 }, { siteAreaSqFt: 9000 });
+  assert.equal(salesBasisArea(d), 2000);
+  const vacant = parcelWith({ type: 'Vacant Land', grossFloorArea: 0 }, { siteAreaSqFt: 9000 });
+  assert.equal(salesBasisArea(vacant), 9000, 'vacant land rates off the site');
+});
+
+test('typing a total derives the rate off the basis area', () => {
+  const { total, rate } = linkSalesValue('total', 246900, 2000);
+  assert.equal(total, 246900);
+  assert.equal(rate, 123.45);
+});
+
+test('typing a rate derives the total off the basis area', () => {
+  const { total, rate } = linkSalesValue('rate', 123.45, 2000);
+  assert.equal(rate, 123.45);
+  assert.equal(total, 246900);
+});
+
+test('clearing either field clears both, handing the value back to the computed rate', () => {
+  for (const which of ['total', 'rate']) {
+    assert.deepEqual(linkSalesValue(which, 0, 2000), { total: 0, rate: 0 });
+    assert.deepEqual(linkSalesValue(which, '', 2000), { total: 0, rate: 0 });
+  }
+});
+
+test('a missing basis area keeps the typed value rather than zeroing it', () => {
+  const t = linkSalesValue('total', 246900, 0);
+  assert.equal(t.total, 246900, 'a meaningful total survives without an area');
+  assert.equal(t.rate, 0);
+  const r = linkSalesValue('rate', 123.45, 0);
+  assert.equal(r.rate, 123.45);
+  assert.equal(r.total, 0);
+});
+
+test('fmtCurrencyExact keeps the cents fmtCurrency drops', () => {
+  assert.equal(fmtCurrencyExact(278421.856), '$278,421.86');
+  assert.equal(fmtCurrency(278421.856), '$278,422');
 });

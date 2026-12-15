@@ -11,6 +11,7 @@ import {
   AUTOPOPULATE, APPEAL_TYPES,
   isPortfolio, selectParcel, addParcel, removeParcel, computePortfolioAggregate,
   setCustomMapView, clearCustomMapView, effectiveAge, compKey,
+  salesBasisArea, linkSalesValue,
 } from './core.js';
 import { renderReport, scrollToSection } from './report.js';
 import { interactiveParcelMap, formatApn } from './mapimg.js';
@@ -234,6 +235,60 @@ function textField(label, path, opts = {}) {
   bindInput(input, (v) => { parent[key] = v; });
   wrap.append(input);
   return wrap;
+}
+
+// Final Sales Approach Value: a total $ and the rate it implies, side by side.
+// The appraiser works out whichever one they have, so typing either fills the
+// other from the subject's basis area (building SF, or site SF for vacant land).
+// Clearing either clears both, which hands the value back to the computed
+// correlated rate. The pair lives in sales.finalValue / sales.subjectFinalValue,
+// the same two keys the sales grid's FINAL-row Subject cell writes.
+function finalValuePair() {
+  const grid = el('div', { class: 'field-grid c2' });
+  const isVacant = /vacant/i.test(state.data.improvements?.primary?.type || '');
+  const rateUnit = isVacant ? '/Land SF' : '/SF';
+
+  const mkField = (labelText, prefix, suffix) => {
+    const wrap = el('div', { class: 'field' }, el('label', {}, labelText));
+    const box = el('div', { class: 'numwrap' });
+    if (prefix) box.append(el('span', { class: 'chip-pre' }, prefix));
+    const input = el('input', { type: 'text', inputmode: 'decimal' });
+    box.append(input);
+    if (suffix) box.append(el('span', { class: 'chip-post' }, suffix));
+    wrap.append(box);
+    grid.append(wrap);
+    return input;
+  };
+
+  const totalInput = mkField('Total $', '$', '');
+  const rateInput = mkField(`Rate ${rateUnit}`, '', rateUnit);
+
+  // Paint both from state, leaving whichever one the user is typing in alone.
+  // The total carries cents whenever it was derived from a rate, so it is shown
+  // with two decimals rather than as a bare trailing digit ("968,094.9").
+  const paint = (skip) => {
+    const t = Number(state.data.sales.finalValue) || 0;
+    const r = Number(state.data.sales.subjectFinalValue) || 0;
+    if (skip !== 'total') totalInput.value = t > 0 ? formatCommas(t.toFixed(2)) : '';
+    if (skip !== 'rate') rateInput.value = r > 0 ? String(r) : '';
+  };
+
+  const commit = (which) => (n) => {
+    const { total, rate } = linkSalesValue(which, n, salesBasisArea(state.data));
+    state.data.sales.finalValue = total;
+    state.data.sales.subjectFinalValue = rate;
+    paint(which);
+    // The grid's FINAL-row Subject cell edits the same rate; keep it in step.
+    const gi = document.querySelector('.sales-grid-wrap.sg-edit input[data-subject-final]');
+    if (gi && gi !== document.activeElement) gi.value = rate > 0 ? String(rate) : '';
+    markDirty();
+    refreshComputed();
+  };
+
+  bindCommaInput(totalInput, commit('total'), true);
+  bindCommaInput(rateInput, commit('rate'), false);
+  paint();
+  return grid;
 }
 
 // 9px uppercase label + h-7 number wrapper with $ / % chips (fields.tsx NumberField)
@@ -1992,14 +2047,14 @@ function salesTab() {
 
   const remarks = section('Sales Remarks', null, null, areaField('', 'sales.remarks', 3));
 
-  // Final sales-approach value override (left-pane field). A positive total $
-  // entered here is used directly as the sales-comparison value, taking
-  // precedence over the grid's $/SF override (subjectFinalValue) and the
-  // computed correlated value. Blank / 0 falls back to the computed value.
+  // Final sales-approach value. The appraiser has whichever one they worked
+  // out — a total $ or a rate — so both are offered and linkSalesValue() keeps
+  // the pair consistent off the subject's basis area. Clearing either clears
+  // both, which hands the value back to the computed correlated rate.
   const finalValueSection = section('Final Sales Approach Value',
-    'Total $ used as the sales-comparison value. Overrides the computed $/SF × area and the grid FINAL-row rate.',
+    'Enter a total $ or a $/SF — the other fills in from the subject area. Clear both to use the computed correlated rate.',
     null,
-    numField('', 'sales.finalValue', { prefix: '$', group: true }),
+    finalValuePair(),
   );
 
   return [repo, grid, finalValueSection, remarks];
@@ -2279,9 +2334,10 @@ function buildSalesGrid() {
     row('NET ADJUSTMENTS', '', comps.map((c, i) => derivedCell(`net-${i}`)), { bold: true }),
     row('FINAL', null, [], { section: true }),
   );
-  // Editable subject final value (FINAL row Subject cell). Commits to
-  // sales.subjectFinalValue, which overrides the computed correlated $/SF in
-  // computeSales (see core.js). Blank / 0 falls back to the computed value.
+  // Editable subject final value (FINAL row Subject cell). Routes through
+  // linkSalesValue so the rate typed here also rewrites the linked total on the
+  // Sales tab, keeping all three entry points (total, rate, grid cell) in step.
+  // Blank / 0 falls back to the computed correlated $/SF.
   const subjectFinalInput = el('input', {
     class: 'sg-cell sg-subject-final',
     'data-subject-final': '1',
@@ -2293,7 +2349,9 @@ function buildSalesGrid() {
   subjectFinalInput.value = initFinal > 0 ? String(initFinal) : '';
   subjectFinalInput.addEventListener('change', () => {
     const raw = String(subjectFinalInput.value).trim();
-    state.data.sales.subjectFinalValue = raw === '' ? 0 : Number(raw);
+    const { total, rate } = linkSalesValue('rate', raw === '' ? 0 : Number(raw), salesBasisArea(state.data));
+    state.data.sales.subjectFinalValue = rate;
+    state.data.sales.finalValue = total;
     markDirty();
     refreshComputed();
   });

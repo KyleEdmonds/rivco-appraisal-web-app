@@ -233,6 +233,33 @@ export function computeSales(data) {
   };
 }
 
+// The area a sales-comparison $/SF is applied to: building area for an improved
+// property, site area for vacant land. Single source of truth so the left pane's
+// two-way total/$-per-SF link and the report's correlated-value line cannot
+// disagree about what the rate multiplies.
+export function salesBasisArea(data) {
+  const imp = data?.improvements?.primary || {};
+  const land = data?.land || {};
+  return /vacant/i.test(imp.type || '') ? safe(land.siteAreaSqFt) : safe(imp.grossFloorArea);
+}
+
+// Two-way link between the sales-comparison total and its $/SF basis. The
+// appraiser types whichever one they have; the other is derived from the basis
+// area. A zero or blank input clears both, which is how the appraiser hands the
+// value back to the computed correlated rate.
+// `which` is 'total' or 'rate'. Returns the pair to store, never a partial.
+export function linkSalesValue(which, value, area) {
+  const v = safe(value);
+  const a = safe(area);
+  // A zero or blank input is the appraiser handing the value back to the
+  // computed rate, so both keys clear together.
+  if (v <= 0) return { total: 0, rate: 0 };
+  // No basis area means the pair cannot be derived; keep what was typed rather
+  // than zeroing a total that is still meaningful on its own.
+  if (which === 'total') return { total: v, rate: a > 0 ? round2(v / a) : 0 };
+  return { rate: v, total: a > 0 ? round2(v * a) : 0 };
+}
+
 // --- comp similarity scoring (rebuilt with appraiser's location hierarchy) ---
 // Weighted distance across location, building size, and age. Each sub-score is
 // in [0,1] where 1 = identical; the weighted average is the overall similarity.
@@ -513,6 +540,11 @@ const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency
 const numberFmt = new Intl.NumberFormat('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
 
 export function fmtCurrency(n) { return currencyFmt.format(safe(n)); }
+// The sales-comparison indicated value is a rate × area product, so it carries
+// cents that fmtCurrency() drops. The sales sheet shows both: the exact product
+// and the whole-dollar figure the report actually carries forward.
+const currencyFmtExact = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 });
+export function fmtCurrencyExact(n) { return currencyFmtExact.format(safe(n)); }
 export function fmtNumber(n) { return numberFmt.format(safe(n)); }
 export function fmtPct(n, digits = 1) { return `${safe(n).toFixed(digits)}%`; }
 export function roundTo1000(n) { return Math.round(safe(n) / 1000) * 1000; }
@@ -663,13 +695,12 @@ export function createEmptyParcel(apn) {
       rentType: 'NNN', pgiPerSf: 1, vcPct: 5,
       operatingExpensePct: 5, taxRate: 1.1, capRate: 6, incomeNotes: '',
     },
-    // subjectFinalValue: appraiser-entered final value indicator for the subject
-    // in the sales grid's FINAL row ($/SF for improved property, $/Land SF for
-    // vacant land). 0 = not set, so the computed correlated $/SF is used. When
-    // > 0 it overrides the computed correlated $/SF in computeSales.
-    // finalValue: appraiser-entered TOTAL $ (left-pane Sales tab field) used
-    // directly as the sales-comparison value. When > 0 it takes precedence over
-    // subjectFinalValue and the computed correlated $/SF in computeSales.
+    // subjectFinalValue: the $/SF basis ($/SF for improved property, $/Land SF
+    // for vacant land). finalValue: the TOTAL $ it implies. The two are linked —
+    // linkSalesValue() keeps them consistent, so either one can be typed and the
+    // other fills in from salesBasisArea(). 0/0 = not set, so the computed
+    // correlated rate is used. computeSales still honours the old precedence
+    // (total first, then rate) for data saved before the link existed.
     sales: { remarks: '', subjectFinalValue: 0, finalValue: 0, comparables: [] },
     cover: {
       // transfer
