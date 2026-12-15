@@ -591,20 +591,23 @@ export async function compositePacketMap(entries, { padding = 0.1, baseWidth = 1
       ctx.fillText(a.e.kind === 'subject' ? 'S' : String(a.e.n), px, py + badgeR * 0.08);
     }
   }
-  drawPacketChrome(ctx, W, H, baseZ, (ymin + ymax) / 2);
+  drawPacketChrome(ctx, W, H, baseZ, (ymin + ymax) / 2,
+    usable.some((e) => e.kind !== 'subject'));
   return canvas.toDataURL('image/png');
 }
 
 // Legend (bottom-left), north arrow (top-right), scale bar (bottom-right) —
 // the chrome that makes a composite read as a county assessor packet map.
-function drawPacketChrome(ctx, W, H, z, centerLat) {
+// `hasComps` drops the comparable row on subject-only maps (the overview page).
+function drawPacketChrome(ctx, W, H, z, centerLat, hasComps = true) {
   const font = Math.max(13, W * 0.0145);
   const pad = font * 0.7;
   const swatch = font * 0.8;
   ctx.save();
   ctx.font = `bold ${font}px 'Inter', 'Segoe UI', system-ui, sans-serif`;
   // --- legend ---
-  const rows = [['Subject', PACKET_SUBJECT.badge], ['Comparable (numbered)', PACKET_COMP.badge]];
+  const rows = [['Subject', PACKET_SUBJECT.badge]];
+  if (hasComps) rows.push(['Comparable (numbered)', PACKET_COMP.badge]);
   let textW = 0;
   for (const [t] of rows) textW = Math.max(textW, ctx.measureText(t).width);
   const boxW = pad * 2 + swatch + font * 0.6 + textW;

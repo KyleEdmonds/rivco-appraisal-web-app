@@ -228,3 +228,107 @@ test('report income page: no income notes block when the field is empty', () => 
   const hasNotes = [...incSheet.walk()].some((n) => n.nodeType === 1 && n._cls.split(/\s+/).includes('notes'));
   assert.ok(!hasNotes, 'no notes block when income notes are empty');
 });
+
+// --- appeal pages -------------------------------------------------------------
+
+const mkAppeal = (over = {}) => {
+  const d = mk(over);
+  d.property.caseType = 'appeal';
+  d.property.taxYear = '2025/2026';
+  d.improvements.primary.type = 'Industrial / Warehouse';
+  d.improvements.primary.yearBuilt = 1990;
+  d.improvements.primary.condition = 'Average';
+  d.cover.currentRollValue = 20000000;
+  d.cover.applicantOpinionValue = 14000000;
+  d.cover.assessorOpinionValue = 16000000;
+  d.cover.concludedValue = 15700000;
+  return d;
+};
+const sectionOf = (sheets, name) => sheets.find((s) => (s.attrs['data-section'] || '') === name);
+
+test('report appeal: overview + narrative sheets follow the cover', () => {
+  const d = mkAppeal({});
+  state.data = d;
+  renderReport();
+  const sheets = [...root.children].filter((c) => c._cls.includes('sheet-scale'));
+  assert.deepEqual(
+    sheets.slice(0, 3).map((s) => s.attrs['data-section']),
+    ['cover', 'overview', 'narrative'],
+    'appeal pages lead the report',
+  );
+  // The Overview and Narrative tabs resolve a scroll target by section word.
+  for (const t of ['overview', 'narrative']) {
+    assert.ok(sectionOf(sheets, t), `scroll target "${t}"`);
+  }
+});
+
+test('report appeal: overview value table carries all four values', () => {
+  const d = mkAppeal({});
+  state.data = d;
+  renderReport();
+  const ov = sectionOf([...root.children].filter((c) => c._cls.includes('sheet-scale')), 'overview');
+  const text = textOf(ov);
+  for (const label of ['Current Roll Value', "Applicant's Opinion of Value", "Assessor's Opinion of Value", 'Concluded Value']) {
+    assert.ok(text.includes(label), `overview lists ${label}`);
+  }
+  assert.ok(text.includes('$20,000,000'), 'current roll value formatted');
+  assert.ok(text.includes('$15,700,000'), 'concluded value formatted');
+});
+
+test('report appeal: concluded value falls back to the enrolled value', () => {
+  const d = mkAppeal({});
+  d.cover.concludedValue = 0;
+  d.cover.totalPosted = 17500000;
+  state.data = d;
+  renderReport();
+  const ov = sectionOf([...root.children].filter((c) => c._cls.includes('sheet-scale')), 'overview');
+  assert.ok(textOf(ov).includes('$17,500,000'), 'enrolled value used when concluded is blank');
+});
+
+test('report appeal: narrative generates its sections from the parcel data', () => {
+  const d = mkAppeal({});
+  state.data = d;
+  renderReport();
+  const nar = sectionOf([...root.children].filter((c) => c._cls.includes('sheet-scale')), 'narrative');
+  const text = textOf(nar);
+  for (const h of ['Introduction', 'Subject Property', 'Valuation', 'Conclusion']) {
+    assert.ok(text.includes(h), `narrative has a ${h} section`);
+  }
+  assert.ok(text.includes('48,336') || text.includes('1,000'), 'narrative quotes the building size');
+  assert.ok(text.includes('1990'), 'narrative quotes the year built');
+  assert.ok(text.includes('Concluded Value = $15,700,000'), 'narrative closes with the concluded value');
+});
+
+test('report appeal: narrative overrides replace the generated sections', () => {
+  const d = mkAppeal({});
+  d.narrative.introductionOverride = 'CUSTOM INTRODUCTION TEXT';
+  d.narrative.conclusionOverride = 'CUSTOM CONCLUSION TEXT';
+  state.data = d;
+  renderReport();
+  const nar = sectionOf([...root.children].filter((c) => c._cls.includes('sheet-scale')), 'narrative');
+  const text = textOf(nar);
+  assert.ok(text.includes('CUSTOM INTRODUCTION TEXT'), 'introduction override wins');
+  assert.ok(!text.includes('Article XIII'), 'generated introduction is replaced, not appended');
+  assert.ok(text.includes('CUSTOM CONCLUSION TEXT'), 'conclusion override wins');
+});
+
+test('report appeal: occupant feeds the subject property paragraph', () => {
+  const d = mkAppeal({});
+  d.narrative.occupant = 'GTR Solutions, Inc.';
+  d.narrative.occupantBusiness = 'IT asset disposition';
+  state.data = d;
+  renderReport();
+  const nar = sectionOf([...root.children].filter((c) => c._cls.includes('sheet-scale')), 'narrative');
+  const text = textOf(nar);
+  assert.ok(text.includes('GTR Solutions, Inc.'), 'occupant named');
+  assert.ok(text.includes('IT asset disposition'), "occupant's business named");
+});
+
+test('report: non-appeal cases render no overview or narrative sheet', () => {
+  const d = mk({});
+  state.data = d;
+  renderReport();
+  const sheets = [...root.children].filter((c) => c._cls.includes('sheet-scale'));
+  assert.equal(sectionOf(sheets, 'overview'), undefined, 'no overview sheet');
+  assert.equal(sectionOf(sheets, 'narrative'), undefined, 'no narrative sheet');
+});

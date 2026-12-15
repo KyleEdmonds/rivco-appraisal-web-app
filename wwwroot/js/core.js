@@ -655,6 +655,10 @@ export function createEmptyParcel(apn) {
       hearingDate: '', caseNumber: '', applicant: '', agent: '',
       currentRollValue: 0, applicantOpinionValue: 0, assessorOpinionValue: 0,
       presentedBy: '',
+      // Appeal: the appraiser's own conclusion, shown as the CONCLUDED VALUE
+      // row on the overview page and the narrative's closing figure. Blank
+      // falls back to the enrolled value, matching the reconciliation page.
+      concludedValue: 0,
       // stipulation
       applicationNumber: '', applicantName: '', applicantAddress: '',
       agentName: '', agentAddress: '',
@@ -669,6 +673,17 @@ export function createEmptyParcel(apn) {
         { category: 'Business Pers. Prop.', code: '08', rollValue: 0, stipulatedValue: 0 },
         { category: 'Other', code: '', rollValue: 0, stipulatedValue: 0 },
       ],
+    },
+    // Appeal narrative page. Each section is generated from the parcel data
+    // (size, type, year built, condition, last sale, the approach values);
+    // the four *Override strings replace a generated section wholesale when
+    // filled, so boilerplate can be reworded per case without losing the
+    // defaults for every other case. occupant/occupantBusiness feed the
+    // SUBJECT PROPERTY paragraph, which cannot be derived from any field.
+    narrative: {
+      occupant: '', occupantBusiness: '',
+      introductionOverride: '', subjectOverride: '',
+      valuationOverride: '', conclusionOverride: '',
     },
     // Supporting PDF attachments (cap-rate / lease-rate comps, broker packets).
     // Each attachment: { id, name, title?, source: 'pending'|'server',
@@ -710,6 +725,7 @@ export function normalizeParcel(parcel) {
         ? base.cover.valueCategories.map((row, i) => ({ ...row, ...(p.cover.valueCategories[i] ?? {}) }))
         : base.cover.valueCategories,
     },
+    narrative: { ...base.narrative, ...(p.narrative ?? {}) },
     // Attachments: carry the provided list through (default = []). Mirrors the
     // C# AppraisalData.Normalize Attachments passthrough.
     attachments: Array.isArray(p.attachments) ? p.attachments : base.attachments,

@@ -27,6 +27,13 @@ const TABS = [
   { id: 'cost', label: 'Cost' },
   { id: 'attachments', label: 'Attachments' },
 ];
+// Appeal-only tabs, spliced into the bar right after Cover when the case type
+// is appeal. They back the two extra report pages (Overview, Appraisal
+// Narrative), which are not rendered for any other case type.
+const APPEAL_TABS = [
+  { id: 'overview', label: 'Overview' },
+  { id: 'narrative', label: 'Narrative' },
+];
 // Form section tab. (core.js exports an unrelated activeTab() for the
 // workspace tabs — hence the distinct name.)
 let formTab = 'cover';
@@ -2395,6 +2402,7 @@ function updateCoverComplete() {
 function tabStatus(tabId) {
   const d = state.data;
   const p = d.property;
+  const n = d.narrative;
   const key = (v) => (v == null ? '' : String(v)).trim();
   let done = false;
   switch (tabId) {
@@ -2409,6 +2417,13 @@ function tabStatus(tabId) {
     case 'income': done = hasIncomeData(d); break;
     case 'cost': done = hasCostData(d); break;
     case 'attachments': done = (d.attachments || []).length > 0; break;
+    // Appeal tabs: complete once the values the page prints are entered.
+    case 'overview':
+      done = ['currentRollValue', 'applicantOpinionValue', 'assessorOpinionValue', 'concludedValue']
+        .some((k) => Number(d.cover?.[k]) > 0); break;
+    case 'narrative':
+      done = ['introductionOverride', 'subjectOverride', 'valuationOverride', 'conclusionOverride', 'occupant']
+        .some((k) => key(n?.[k])); break;
   }
   return done ? 'done' : 'empty';
 }
@@ -2646,8 +2661,99 @@ function valueCategoriesTable() {
   );
 }
 
+// Appeal-only tabs. The Overview page shows land/building facts that no other
+// tab exposes, so they are edited here rather than widening the Subject tab.
+const TOPOGRAPHY_OPTIONS = ['Flat', 'Slightly Sloping', 'Rolling', 'Hilly', 'Steep'];
+const SHAPE_OPTIONS = ['Regular', 'Irregular', 'Rectangular', 'Corner', 'Odd'];
+const CONSTRUCTION_OPTIONS = ['Tilt-Up Concrete', 'Fireproof Steel', 'Reinforced Concrete', 'Masonry', 'Wood Frame', 'Pre-Engineered Metal'];
+const UTILITIES = ['Water', 'Sewer', 'Gas', 'Electric', 'Phone', 'Gas Line'];
+
+function overviewTab() {
+  const d = state.data;
+  const l = d.land;
+  return [
+    section('Appeal Values', 'Shown on the Overview page value table', null,
+      el('div', { class: 'field-grid c3' },
+        numField('Current Roll Value', 'cover.currentRollValue', { prefix: '$' }),
+        numField("Applicant's Opinion of Value", 'cover.applicantOpinionValue', { prefix: '$' }),
+        numField("Assessor's Opinion of Value", 'cover.assessorOpinionValue', { prefix: '$' }),
+      ),
+      el('div', { class: 'field-grid c3' },
+        numField('Concluded Value', 'cover.concludedValue', { prefix: '$' }),
+        el('div', { class: 'field-note' }, 'Blank falls back to the enrolled value.'),
+      ),
+    ),
+    section('Land', 'Overview page land facts', null,
+      el('div', { class: 'field-grid c4' },
+        numField('Site Sq Ft', 'land.siteAreaSqFt'),
+        numField('Acres', 'land.acres'),
+        numField('Frontage (Ft.)', 'land.frontageFt'),
+        numField('Depth (Ft.)', 'land.depthFt'),
+      ),
+      el('div', { class: 'field-grid c4' },
+        selectField('Zoning', 'land.zoning', []),
+        selectField('Topography', 'land.topography', TOPOGRAPHY_OPTIONS),
+        selectField('Shape', 'land.shape', SHAPE_OPTIONS),
+        numField('Lot Count', 'land.lotCount'),
+      ),
+      el('div', { class: 'field' }, el('label', {}, 'Utilities'),
+        el('div', { class: 'check-row' },
+          ...UTILITIES.map((u) => {
+            const box = el('input', { type: 'checkbox' });
+            box.checked = (l.utilities || []).includes(u);
+            box.addEventListener('change', () => {
+              const list = new Set(l.utilities || []);
+              if (box.checked) list.add(u); else list.delete(u);
+              l.utilities = [...list];
+              markDirty(); refreshComputed();
+            });
+            return el('label', { class: 'check' }, box, el('span', {}, u));
+          }),
+        ),
+      ),
+    ),
+    section('Building', 'Overview page building facts', null,
+      el('div', { class: 'field-grid c4' },
+        numField('Building SF', 'improvements.primary.grossFloorArea'),
+        numField('NLA', 'improvements.primary.nla'),
+        numField('Stories', 'improvements.primary.stories'),
+        numField('Year Built', 'improvements.primary.yearBuilt'),
+      ),
+      el('div', { class: 'field-grid c3' },
+        selectField('Construction', 'improvements.primary.constructionType', CONSTRUCTION_OPTIONS),
+        selectField('Quality', 'improvements.primary.quality', []),
+        selectField('Condition', 'improvements.primary.condition', CONDITION_OPTIONS),
+      ),
+    ),
+    section('Identification', 'Overview page identification facts', null,
+      el('div', { class: 'field-grid c2' },
+        textField('APN', 'property.apn'),
+        textField('Intersection', 'property.intersection'),
+      ),
+      areaField('Legal Description', 'property.legalDescription', 2),
+    ),
+  ];
+}
+
+function narrativeTab() {
+  return [
+    section('Narrative', 'The Appraisal Narrative page. Each section is generated from the parcel data; filling an override replaces that section wholesale.', null,
+      el('div', { class: 'field-grid c2' },
+        textField('Occupant', 'narrative.occupant', { placeholder: 'e.g. GTR Solutions, Inc.' }),
+        textField("Occupant's Business", 'narrative.occupantBusiness', { placeholder: 'e.g. IT asset disposition' }),
+      ),
+      areaField('Introduction Override', 'narrative.introductionOverride', 4),
+      areaField('Subject Property Override', 'narrative.subjectOverride', 4),
+      areaField('Valuation Override', 'narrative.valuationOverride', 4),
+      areaField('Conclusion Override', 'narrative.conclusionOverride', 4),
+    ),
+  ];
+}
+
 const TAB_BUILDERS = {
   cover: coverTab,
+  overview: overviewTab,
+  narrative: narrativeTab,
   subject: subjectTab,
   sales: salesTab,
   comps: compsTab,
@@ -2719,9 +2825,23 @@ export function renderForm() {
   // on the left pane); if a stale formTab points at it, fall back to Sales.
   if (formTab === 'reconciliation') formTab = 'sales';
 
-  const tabs = el('div', { class: 'tab-bar' },
+  // The Overview and Narrative tabs exist only for appeal cases — they back the
+  // two extra report pages, which are not rendered for any other case type.
+  const appeal = !isPf && (state.data.property.caseType || '') === 'appeal';
+  const tabs = appeal
+    ? TABS.flatMap((t) => (t.id === 'cover' ? [t, ...APPEAL_TABS] : [t]))
+    : TABS;
+  // A tab that no longer applies (case type switched away from appeal) must not
+  // leave the pane rendering an empty body.
+  if (appeal) {
+    if (!TABS.some((t) => t.id === formTab) && !APPEAL_TABS.some((t) => t.id === formTab)) formTab = 'cover';
+  } else if (APPEAL_TABS.some((t) => t.id === formTab)) {
+    formTab = 'cover';
+  }
+
+  const tabsEl = el('div', { class: 'tab-bar' },
     el('div', { class: 'tabs-box' },
-      TABS.map((t) => {
+      tabs.map((t) => {
         const st = tabStatus(t.id);
         return el('button', {
           class: `tab ${t.id === formTab ? 'active' : ''}`,
@@ -2742,7 +2862,7 @@ export function renderForm() {
 
   // Swap in only after the content built successfully, so a render error
   // leaves the previous UI in place instead of an empty, unusable pane.
-  root.replaceChildren(tabs, body);
+  root.replaceChildren(tabsEl, body);
 
   // Let main.js inject the APN/Address search box into the cover setup bar
   // (it owns the navigation callbacks, so it can't live in this module).

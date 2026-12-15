@@ -1017,6 +1017,12 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
 .field-grid input.inp { height: 32px; }
 /* sub-group label inside a section body (e.g. Transfer / Valuation / Appraiser) */
 .field-group { display: flex; flex-direction: column; gap: 6px; }
+/* inline hint next to a field (e.g. "blank falls back to the enrolled value") */
+.field-note { font-size: 11px; color: var(--muted); align-self: end; padding-bottom: 7px; }
+/* horizontal run of checkboxes (Overview tab utilities) */
+.check-row { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.check-row .check { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #475569; }
+.check-row .check input { margin: 0; }
 .field-group + .field-group { margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--line-strong); }
 .field-group-label {
   font-size: 10px;
@@ -1572,6 +1578,85 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
    the page to one sheet instead of growing to the images' intrinsic size. */
 .sheet.sheet-fixed { height: 1056px; overflow: hidden; }
 .sheet.sheet-fixed .sheet-body { display: flex; flex-direction: column; min-height: 0; }
+
+/* --- appeal overview + narrative pages ---
+   Both are pinned to one letter page like the subject sheet. The overview's
+   map is the only shrinkable item, so it absorbs whatever vertical space the
+   value table and fact lists leave over instead of the page trailing white. */
+.ap-page-title {
+  margin: 0 0 10px;
+  text-align: center;
+  font-size: 17px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--navy);
+}
+.ov-values { margin: 0 0 4px; font-size: 12px; }
+.ov-values th, .ov-values td { padding: 5px 9px; }
+.ov-vk { width: 55%; }
+.ov-vv, .ov-vp { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ov-concluded td { font-weight: 800; background: var(--bg); color: var(--navy); }
+/* Two label/value pairs per row: the facts list is long enough that a single
+   column would leave the location map no room on the page. */
+.ov-facts {
+  display: grid;
+  grid-template-columns: 128px 1fr 128px 1fr;
+  gap: 0 14px;
+  font-size: 11px;
+  border-top: 1px solid var(--border-soft);
+}
+.ov-fk, .ov-fv {
+  padding: 3px 0;
+  border-bottom: 1px solid var(--border-soft);
+  min-width: 0;
+}
+.ov-fk {
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.ov-fv { font-weight: 600; color: #0f172a; overflow-wrap: anywhere; }
+.ov-fv.wide { grid-column: 2 / -1; }
+.sheet-fixed .ov-map-cell { flex: 1 1 auto; min-height: 0; margin: 8px 0 0; }
+.sheet-fixed .ov-map-cell img { max-width: 100%; max-height: 100%; object-fit: contain; }
+
+.sheet.sheet-narrative { height: 1056px; overflow: hidden; }
+.sheet.sheet-narrative .sheet-body { display: flex; flex-direction: column; min-height: 0; padding: 26px 44px; }
+.ap-narrative { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+.ap-sec { margin-top: 14px; }
+.ap-sec h2 {
+  margin: 0 0 5px;
+  font-size: 12px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--navy);
+}
+.ap-sec p { margin: 0 0 8px; font-size: 11.5px; line-height: 1.55; color: #334155; }
+.ap-approach-lead { font-weight: 700; color: #0f172a !important; }
+.ap-approach {
+  display: flex;
+  justify-content: space-between;
+  gap: 24px;
+  margin: 0 0 10px 24px;
+  font-size: 12px;
+}
+.ap-approach-k { font-weight: 700; color: #0f172a; }
+.ap-approach-v { font-weight: 800; font-variant-numeric: tabular-nums; }
+.ap-concluded {
+  margin: 26px 0;
+  text-align: center;
+  font-size: 19px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #0f172a;
+}
+.ap-submitted { margin-top: auto; font-size: 11px; line-height: 1.5; color: #334155; }
 .sheet-masthead {
   display: flex;
   align-items: center;

@@ -338,6 +338,191 @@ function appealCover(d) {
   );
 }
 
+// --- appeal overview + narrative ---------------------------------------------
+// The appeal packet leads with an OVERVIEW page (the four values, the subject
+// facts, the location) and an APPRAISAL NARRATIVE page. Both are generated from
+// the parcel data. The narrative's *Override strings replace a generated
+// section wholesale when filled, so boilerplate can be reworded per case
+// without losing the defaults for every other case.
+
+// Concluded value: the appraiser's own figure. Blank falls back to the enrolled
+// value (cover.totalPosted), the same convention the reconciliation page uses.
+function concludedValue(d) {
+  return Number(d.cover.concludedValue) || Number(d.cover.totalPosted) || 0;
+}
+
+function overviewSheet(d) {
+  const p = d.property;
+  const c = d.cover;
+  const l = d.land;
+  const b = d.improvements.primary;
+  const gfa = Number(b.grossFloorArea) || 0;
+  const vacant = isVacantLand(b.type);
+  const psf = (v) => (gfa > 0 && v > 0 ? `$${Math.round(v / gfa)}` : '—');
+  const valueRow = (label, value, cls) => el('tr', cls ? { class: cls } : {},
+    el('td', { class: 'ov-vk' }, label),
+    el('td', { class: 'ov-vv' }, value > 0 ? fmtCurrency(value) : '—'),
+    el('td', { class: 'ov-vp' }, psf(value)),
+  );
+  const values = el('table', { class: 'report-table ov-values' },
+    el('thead', {}, el('tr', {},
+      el('th', { class: 'ov-vk' }),
+      el('th', { class: 'num' }, 'Value'),
+      el('th', { class: 'num' }, '$/SF'),
+    )),
+    el('tbody', {},
+      valueRow('Current Roll Value', c.currentRollValue),
+      valueRow("Applicant's Opinion of Value", c.applicantOpinionValue),
+      valueRow("Assessor's Opinion of Value", c.assessorOpinionValue),
+      valueRow('Concluded Value', concludedValue(d), 'ov-concluded'),
+    ),
+  );
+
+  // Subject facts: a two-pairs-per-row label/value grid. Fields with no data
+  // are dropped rather than shown as an em dash, so a partially-filled case
+  // reads as a shorter list instead of a wall of blanks. The legal description
+  // is long enough to need the full width, so it is flagged `wide`.
+  const facts = [
+    ['APN', formatApn(p.apn)],
+    ['Site Acres', l.acres > 0 ? fmtAcresNum(l.acres) : ''],
+    ['Zoning', l.zoning],
+    ['Site Sq Ft', l.siteAreaSqFt > 0 ? fmtNumber(l.siteAreaSqFt) : ''],
+    ['Frontage', l.frontageFt > 0 ? `${fmtNumber(l.frontageFt)} Ft.` : ''],
+    vacant ? null : ['Building SF', gfa > 0 ? fmtNumber(gfa) : ''],
+    ['Depth', l.depthFt > 0 ? `${fmtNumber(l.depthFt)} Ft.` : ''],
+    vacant ? null : ['Year Built', b.yearBuilt > 0 ? String(b.yearBuilt) : ''],
+    ['Lot Count', l.lotCount > 0 ? String(l.lotCount) : ''],
+    vacant ? null : ['Quality', b.quality],
+    ['Utilities', (l.utilities || []).filter(Boolean).join(', ')],
+    vacant ? null : ['Condition', b.condition],
+    ['Topography', l.topography],
+    vacant ? null : ['Construction', b.constructionType],
+    ['Shape', l.shape],
+    vacant ? null : ['Stories', b.stories > 0 ? String(b.stories) : ''],
+    vacant ? null : ['NLA', b.nla > 0 ? fmtNumber(b.nla) : ''],
+    ['Property Type', b.type],
+    p.legalDescription ? ['Legal Description', p.legalDescription, true] : null,
+  ].filter((f) => f && f[1]);
+  const factCells = facts.flatMap(([k, v, wide]) => [
+    el('div', { class: 'ov-fk' }, k),
+    el('div', { class: `ov-fv${wide ? ' wide' : ''}` }, v),
+  ]);
+  const subjectFacts = el('div', { class: 'ov-facts' }, ...factCells);
+
+  const location = el('div', { class: 'ov-facts' },
+    el('div', { class: 'ov-fk' }, 'Subject'),
+    el('div', { class: 'ov-fv' }, [titleCase(p.address), normalizeCity(p.city), p.zip].filter(Boolean).join(', ') || '—'),
+    el('div', { class: 'ov-fk' }, 'Intersection'),
+    el('div', { class: 'ov-fv' }, p.intersection || '—'),
+  );
+
+  return [
+    el('h1', { class: 'ap-page-title' }, 'Overview'),
+    values,
+    heading('Subject Property'),
+    subjectFacts,
+    heading('Subject Location'),
+    location,
+    overviewMap(d),
+  ];
+}
+
+// Subject-only map for the overview page — the same composite the comparable
+// sales map uses, with the comparables left out.
+function overviewMap(d) {
+  const p = d.property;
+  const img = el('div', { class: 'img-cell ov-map-cell' },
+    el('div', { class: 'comp-map-loading' }, 'Loading subject map…'));
+  if (String(p.apn || '').trim() || String(p.address || '').trim()) {
+    compositeSalesMap([{ apn: p.apn, address: p.address, city: p.city, col: 0 }],
+      { padding: 0.10, street: true, packet: true, basemap: 'google' })
+      .then((dataUrl) => {
+        if (!img.isConnected) return;
+        img.replaceChildren(dataUrl
+          ? photoImg(dataUrl, 'Subject location map')
+          : el('div', { class: 'img-cap' }, 'Map unavailable — no parcel geometry or geocoded address'));
+      })
+      .catch(() => {
+        if (!img.isConnected) return;
+        img.replaceChildren(el('div', { class: 'img-cap' }, 'Map unavailable'));
+      });
+  } else {
+    img.replaceChildren(el('div', { class: 'img-cap' }, 'No map — set the parcel number or address'));
+  }
+  return img;
+}
+
+function narrativeSheet(d, comp) {
+  const p = d.property;
+  const n = d.narrative;
+  const l = d.land;
+  const b = d.improvements.primary;
+  const gfa = Number(b.grossFloorArea) || 0;
+  const address = [titleCase(p.address), normalizeCity(p.city)].filter(Boolean).join(', ');
+  const concluded = concludedValue(d);
+
+  const section = (title, ...paras) => el('section', { class: 'ap-sec' },
+    el('h2', {}, title),
+    ...paras.filter(Boolean).map((t) => el('p', {}, t)),
+  );
+
+  const intro = n.introductionOverride || [
+    p.taxYear
+      ? `This is an appeal contesting the roll value for the ${p.taxYear} tax assessment year.`
+      : 'This is an appeal contesting the roll value for the current tax assessment year.',
+    `The effective date of this appraisal is ${fmtDate(p.effectiveDate)}.`,
+    'As required by Section 1 of Article XIII of the California Constitution, Revenue and Taxation sections 110 and 110.1, and Property Tax Rule 2, the interest being appraised is fee simple, unencumbered.',
+  ].join(' ');
+
+  const subjectParas = [];
+  if (!n.subjectOverride) {
+    const size = gfa > 0
+      ? `a ${fmtNumber(gfa)} sqft ${b.type || 'building'} building`
+      : 'a parcel of land';
+    const age = b.yearBuilt > 0 ? ` built in ${b.yearBuilt}` : '';
+    const where = address ? ` located at ${address}` : '';
+    subjectParas.push([
+      `The subject property is ${size}${age}${where}.`,
+      p.intersection ? `The nearest major intersection is ${p.intersection}.` : '',
+      b.condition ? `The subject property is in ${b.condition.toLowerCase()} condition.` : '',
+      l.acres > 0 ? `The site comprises ${fmtAcresNum(l.acres)} acres.` : '',
+    ].filter(Boolean).join(' '));
+    if (n.occupant) {
+      subjectParas.push(`As of the date of value, the property was occupied by ${n.occupant}${n.occupantBusiness ? `, a company which specializes in ${n.occupantBusiness}` : ''}.`);
+    }
+  }
+
+  const incomeValue = Number(comp.income.valueByIncome) || 0;
+  const salesValue = Number(comp.sales.valueBySales) || 0;
+  const approachRow = (label, value) => el('div', { class: 'ap-approach' },
+    el('span', { class: 'ap-approach-k' }, label),
+    el('span', { class: 'ap-approach-v' }, value > 0 ? fmtCurrency(value) : '—'),
+  );
+  const valuation = n.valuationOverride ? null : el('section', { class: 'ap-sec' },
+    el('h2', {}, 'Valuation'),
+    el('p', {}, 'The Income Approach utilizes the direct capitalization method, which converts expected income into an indicator of market value. Please refer to rent comparables and other relevant market information contained within this packet.'),
+    el('p', {}, 'The Sales Comparison Approach uses the sales of properties similar to the subject to arrive at an estimate of value. Adjustments to the sale price of the comparables were made where the characteristics of the comparables differed from those of the subject. Adequate market information was available to arrive at a reasonable estimate of value, and the value indicated by the Sales Comparison Approach is therefore considered to be reliable.'),
+    el('p', { class: 'ap-approach-lead' }, 'The results indicated by the value approaches are summarized as follows:'),
+    approachRow('Income Approach:', incomeValue),
+    approachRow('Sales Comparison Approach:', salesValue),
+  );
+
+  const conclusion = n.conclusionOverride || 'The Assessor’s Office has given careful consideration to the approaches to the value that have been used in this appraisal and has determined a reasonable and reliable indication of fair market value for the subject property. Therefore, the Assessor’s Office recommends a reduction for the tax year.';
+
+  return el('div', { class: 'ap-narrative' },
+    el('h1', { class: 'ap-page-title' }, 'Appraisal Narrative'),
+    section('Introduction', intro),
+    n.subjectOverride ? section('Subject Property', n.subjectOverride) : section('Subject Property', ...subjectParas),
+    valuation,
+    section('Conclusion', conclusion),
+    el('div', { class: 'ap-concluded' }, `Concluded Value = ${concluded > 0 ? fmtCurrency(concluded) : '—'}`),
+    el('div', { class: 'ap-submitted' },
+      el('div', {}, `Submitted by: ${d.cover.presentedBy || p.appraiser || ''}`),
+      el('div', {}, state.tenant?.officeName || p.section || 'Commercial Valuation Division'),
+    ),
+  );
+}
+
 // Stipulation: "STIPULATION BEFORE THE ASSESSMENT APPEALS" formal form.
 function stipulationCover(d, total) {
   const p = d.property;
@@ -1395,7 +1580,16 @@ export function renderReport() {
   }
   // Each sheet is tagged with the form-tab section it belongs to, so the left
   // pane can scroll the preview to the matching page when a tab is selected.
+  const appeal = (d.property.caseType || '') === 'appeal';
   const bodySheets = [
+    // Appeal packets lead with the overview (values + subject facts + location)
+    // and the narrative before the standard approach pages.
+    ...(appeal
+      ? [
+          { section: 'overview', content: overviewSheet(d), cls: 'sheet-fixed' },
+          { section: 'narrative', content: narrativeSheet(d, comp), cls: 'sheet-narrative' },
+        ]
+      : []),
     // The subject sheet is always exactly one page (small subject box + photos),
     // so it gets a fixed height: the photos box (flex: 1) then fills the leftover
     // vertical space and the photo grid (1fr rows) distributes within it, instead
