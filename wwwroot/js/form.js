@@ -2488,6 +2488,35 @@ function coverSetupBar(caseSeg) {
   );
 }
 
+// Which kind of appeal, named in the narrative's opening sentence.
+const APPEAL_TYPES = [
+  ['proposition8', 'Proposition 8'],
+  ['baseYear', 'Base Year'],
+  ['supplemental', 'Supplemental'],
+];
+
+function appealTypeSeg(d) {
+  const cur = d.property.appealType || '';
+  const seg = el('div', { class: 'rent-seg' },
+    APPEAL_TYPES.map(([value, label]) => el('button', {
+      class: cur === value ? 'active' : '',
+      type: 'button',
+      onclick: () => {
+        d.property.appealType = value;
+        markDirty();
+        try {
+          renderForm();
+          renderReport();
+        } catch (e) {
+          toast(`Switching appeal type failed: ${e.message}`, true);
+        }
+        scheduleAutosave();
+      },
+    }, label)),
+  );
+  return el('div', { class: 'field' }, el('label', {}, 'Appeal Type'), seg);
+}
+
 function coverTab() {
   const d = state.data;
   const caseType = d.property.caseType || 'transfer';
@@ -2558,6 +2587,7 @@ function coverTab() {
     sections.push(
       section('Appeal Details', 'Appeal-specific fields shown on the report', null,
         el('div', { class: 'field-grid c3' },
+          appealTypeSeg(d),
           textField('Tax Year', 'property.taxYear'),
         ),
         el('div', { class: 'field-grid c3' },

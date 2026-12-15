@@ -354,6 +354,34 @@ test('report appeal: conclusion names the tax year', () => {
   assert.ok(textOf(nar).includes('reduction for the 2025/2026 tax year'), 'tax year named');
 });
 
+test('report appeal: the narrative names the selected appeal type', () => {
+  const cases = [
+    ['proposition8', 'This is a Proposition 8 appeal contesting the roll value for the 2025/2026 tax assessment year.'],
+    ['baseYear', 'This is a base-year appeal contesting the roll value for the 2025/2026 tax assessment year.'],
+    ['supplemental', 'This is a supplemental appeal contesting the roll value for the 2025/2026 tax assessment year.'],
+    ['', 'This is an appeal contesting the roll value for the 2025/2026 tax assessment year.'],
+  ];
+  for (const [appealType, expected] of cases) {
+    const d = mkAppeal({});
+    d.property.appealType = appealType;
+    state.data = d;
+    renderReport();
+    const nar = sectionOf([...root.children].filter((c) => c._cls.includes('sheet-scale')), 'narrative');
+    assert.ok(textOf(nar).includes(expected), `appealType "${appealType}" reads "${expected}"`);
+  }
+});
+
+test('report appeal: a narrative override still wins over the appeal type', () => {
+  const d = mkAppeal({});
+  d.property.appealType = 'proposition8';
+  d.narrative.introductionOverride = 'CUSTOM INTRODUCTION TEXT';
+  state.data = d;
+  renderReport();
+  const nar = sectionOf([...root.children].filter((c) => c._cls.includes('sheet-scale')), 'narrative');
+  assert.ok(textOf(nar).includes('CUSTOM INTRODUCTION TEXT'), 'override used');
+  assert.ok(!textOf(nar).includes('Proposition 8'), 'generated intro suppressed');
+});
+
 test('report: non-appeal cases render no overview or narrative sheet', () => {
   const d = mk({});
   state.data = d;

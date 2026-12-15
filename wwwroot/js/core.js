@@ -620,6 +620,9 @@ export function createEmptyParcel(apn) {
       appraiserId: '', section: '', appraiserNotes: '',
       caseType: 'transfer',
       taxYear: '', stipulationDate: '', // appeal / stipulation case metadata
+      // Which kind of appeal: '' (unspecified), 'proposition8', 'baseYear',
+      // 'supplemental'. Names the appeal in the narrative's opening sentence.
+      appealType: '',
       subjectImage: null, // legacy single ref (kept for migration); superseded by subjectPhotos
       subjectPhotos: [], // list of { source: "gis" } or { source: "upload", file: "..." }
     },
@@ -1140,13 +1143,38 @@ export function activeTab() {
   return workspace.tabs.find((t) => t.key === workspace.activeKey) || null;
 }
 
+// The case type a tab holds, read from its own data. Used to tell two tabs on
+// the same parcel apart (a transfer and an appeal for one APN are two reports).
+export function tabCaseType(t) {
+  return t.data?.property?.caseType || t.caseType || 'transfer';
+}
+
 // Register a tab (or focus an existing one for the same saved id). Returns the tab.
+//
+// The new tab captures the current state as its own data at birth. A tab that
+// holds no data of its own is a liability: switchToTab has nothing to restore,
+// and whatever happens to be on screen at that moment becomes the tab's
+// appraisal — which is how two tabs ended up showing the same parcel.
 export function addTab({ id = null, apn = '', address = '', dirty = false } = {}) {
   if (id !== null) {
     const existing = workspace.tabs.find((t) => t.id === id);
-    if (existing) { workspace.activeKey = existing.key; return existing; }
+    if (existing) {
+      // Re-opening a saved appraisal that is already open: openById has just
+      // loaded it into state, so bring the tab's copy back in line.
+      existing.data = state.data;
+      existing.portfolio = portfolioPayload();
+      existing.apn = apn || existing.apn;
+      existing.address = address || existing.address;
+      workspace.activeKey = existing.key;
+      return existing;
+    }
   }
-  const tab = { key: ++tabSeq, id, apn, address, dirty };
+  const tab = {
+    key: ++tabSeq, id, apn, address, dirty,
+    caseType: state.data?.property?.caseType || 'transfer',
+    data: state.data,
+    portfolio: portfolioPayload(),
+  };
   workspace.tabs.push(tab);
   workspace.activeKey = tab.key;
   return tab;
@@ -1224,6 +1252,7 @@ export function snapshotActiveTab() {
   t.data = state.data;
   t.portfolio = portfolioPayload();
   t.dirty = state.dirty;
+  t.caseType = state.data?.property?.caseType || t.caseType;
   t.apn = state.data?.property?.apn || t.apn;
   t.address = state.data?.property?.address || t.address;
 }
@@ -1234,6 +1263,7 @@ function workspaceSnapshot() {
   return {
     tabs: workspace.tabs.map((t) => ({
       key: t.key, id: t.id, apn: t.apn, address: t.address, dirty: t.dirty,
+      caseType: t.caseType || tabCaseType(t),
       data: (t.key === active?.key ? state.data : t.data) || null,
       portfolio: (t.key === active?.key ? portfolioPayload() : t.portfolio) || null,
     })),
@@ -1267,19 +1297,23 @@ export async function restoreWorkspaceLocal() {
     workspace.tabs = rec.tabs.map((t) => ({
       key: t.key, id: t.id ?? null, apn: t.apn || '', address: t.address || '',
       dirty: !!t.dirty,
+      caseType: t.caseType || '',
       data: (t.data && t.data.property) ? t.data : null,
       portfolio: t.portfolio || null,
     }));
-    // Collapse duplicate APN tabs left by the old tab-dedup bug (several tabs
-    // for the same parcel). For each APN keep the tab that was active, else the
-    // first; drop the rest. Blank ("New") tabs are left untouched.
+    // Collapse duplicate tabs left by the old tab-dedup bug (several tabs for
+    // the same parcel AND case type). For each parcel+case-type pair keep the
+    // tab that was active, else the first; drop the rest. Blank ("New") tabs are
+    // left untouched. Keyed on the case type too: a transfer and an appeal for
+    // one APN are two different reports and must both survive.
     {
       const byApn = new Map();
       for (const t of workspace.tabs) {
         const a = String(t.apn || '').trim();
         if (!a) continue;
-        if (!byApn.has(a)) byApn.set(a, []);
-        byApn.get(a).push(t);
+        const k = `${a}|${t.caseType || tabCaseType(t)}`;
+        if (!byApn.has(k)) byApn.set(k, []);
+        byApn.get(k).push(t);
       }
       const drop = new Set();
       for (const tabs of byApn.values()) {

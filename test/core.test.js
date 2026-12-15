@@ -495,3 +495,57 @@ test('hasIncomeData requires both a PGI rate and building area', () => {
   })), false);
 });
 
+
+// --- open-tab workspace ------------------------------------------------------
+// A tab is a whole report, not a pointer at "whatever is on screen". These
+// guard the corruption where opening a second report rewrote the first tab's
+// APN, and where two reports for one parcel could not both stay open.
+
+const tabCore = await import('../wwwroot/js/core.js');
+const {
+  workspace, addTab, snapshotActiveTab, tabCaseType, applyPortfolio, normalizePortfolio, createEmptyParcel,
+} = tabCore;
+
+// Put a fresh single-parcel appraisal on screen and make it the active tab.
+function screenParcel({ apn, caseType = 'transfer' }) {
+  const parcel = createEmptyParcel(apn);
+  parcel.property.caseType = caseType;
+  applyPortfolio(normalizePortfolio(parcel));
+  tabCore.state.id = null;
+  tabCore.state.dirty = false;
+  workspace.tabs.length = 0;
+  workspace.activeKey = null;
+  return addTab({ apn, address: '', dirty: false });
+}
+
+test('a new tab carries its own data instead of borrowing the screen later', () => {
+  const t = screenParcel({ apn: '111' });
+  assert.equal(t.data.property.apn, '111', 'tab holds the parcel it was born on');
+  assert.ok(t.portfolio, 'tab holds a portfolio payload');
+  assert.equal(tabCaseType(t), 'transfer');
+});
+
+test('a transfer and an appeal for one parcel are two distinct tabs', () => {
+  const transfer = screenParcel({ apn: '222', caseType: 'transfer' });
+  const parcel = createEmptyParcel('222');
+  parcel.property.caseType = 'appeal';
+  applyPortfolio(normalizePortfolio(parcel));
+  const appeal = addTab({ apn: '222' });
+  assert.notEqual(transfer.key, appeal.key, 'both tabs exist');
+  assert.equal(workspace.tabs.length, 2);
+  assert.equal(tabCaseType(transfer), 'transfer');
+  assert.equal(tabCaseType(appeal), 'appeal');
+  // Switching away and back must not let the second report's APN bleed into the
+  // first tab.
+  snapshotActiveTab();
+  assert.equal(transfer.data.property.apn, '222');
+  assert.equal(tabCaseType(transfer), 'transfer', 'case type stays with its own tab');
+});
+
+test('re-opening a saved appraisal focuses its existing tab', () => {
+  const t = screenParcel({ apn: '333' });
+  t.id = 'saved-1';
+  const again = addTab({ id: 'saved-1', apn: '333' });
+  assert.equal(again.key, t.key, 'no duplicate tab');
+  assert.equal(workspace.tabs.length, 1);
+});

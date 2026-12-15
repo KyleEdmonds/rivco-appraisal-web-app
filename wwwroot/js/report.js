@@ -452,6 +452,15 @@ function overviewMap(d) {
   return img;
 }
 
+// The opening words of the narrative, naming the kind of appeal. Unspecified
+// appeals read as a plain "an appeal".
+function appealTypePhrase(t) {
+  if (t === 'proposition8') return 'a Proposition 8 appeal';
+  if (t === 'baseYear') return 'a base-year appeal';
+  if (t === 'supplemental') return 'a supplemental appeal';
+  return 'an appeal';
+}
+
 function narrativeSheet(d, comp) {
   const p = d.property;
   const n = d.narrative;
@@ -468,8 +477,8 @@ function narrativeSheet(d, comp) {
 
   const intro = n.introductionOverride || [
     p.taxYear
-      ? `This is an appeal contesting the roll value for the ${p.taxYear} tax assessment year.`
-      : 'This is an appeal contesting the roll value for the current tax assessment year.',
+      ? `This is ${appealTypePhrase(p.appealType)} contesting the roll value for the ${p.taxYear} tax assessment year.`
+      : `This is ${appealTypePhrase(p.appealType)} contesting the roll value for the current tax assessment year.`,
     `The effective date of this appraisal is ${fmtDate(p.effectiveDate)}.`,
     'As required by Section 1 of Article XIII of the California Constitution, Revenue and Taxation sections 110 and 110.1, and Property Tax Rule 2, the interest being appraised is fee simple, unencumbered.',
   ].join(' ');

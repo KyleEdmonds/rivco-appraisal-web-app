@@ -3,7 +3,7 @@
 // Left pane: control bar (dates + APN search) + tabbed form
 // Right pane: report staging. Draggable split handle between them.
 // ---------------------------------------------------------------------------
-import { el, toast, refreshTopBar, api, state, saveCurrent, loadAppraisal, newAppraisal, fmtCurrency, fmtNumber, fmtAcresNum, titleCase, normalizeCity, fmtDate, scheduleAutosave, exportWip, workspace, activeTab, addTab, closeTab, snapshotActiveTab, restoreWorkspaceLocal, clearLocalWorkspace, applyPortfolio, normalizePortfolio, portfolioPayload, isPortfolio, activeParcelIndex, selectParcel, setViewMode, addParcel, removeParcel, createEmptyParcel } from './core.js';
+import { el, toast, refreshTopBar, api, state, saveCurrent, loadAppraisal, newAppraisal, fmtCurrency, fmtNumber, fmtAcresNum, titleCase, normalizeCity, fmtDate, scheduleAutosave, exportWip, workspace, activeTab, addTab, closeTab, snapshotActiveTab, restoreWorkspaceLocal, clearLocalWorkspace, applyPortfolio, normalizePortfolio, portfolioPayload, isPortfolio, activeParcelIndex, selectParcel, setViewMode, addParcel, removeParcel, createEmptyParcel, tabCaseType } from './core.js';
 import { renderForm, setTab, loadRepo, commitCoverApn } from './form.js';
 import { renderReport, fitSheets, zoomBy, zoomFit } from './report.js';
 import { interactiveParcelMap, reverseGeocode, parseWktRings } from './mapimg.js';
@@ -84,12 +84,23 @@ function setTopBarLanding(on) {
 
 // --- multi-parcel workspace (open tabs) --------------------------------------
 
+// Tab label: the APN, plus the case type when it isn't a plain transfer. Two
+// tabs can legitimately sit on the same parcel (a transfer and an appeal), so
+// without the suffix they are indistinguishable.
+function tabLabel(t) {
+  const base = t.apn || t.address || 'New';
+  const ct = tabCaseType(t);
+  return ct && ct !== 'transfer' ? `${base} · ${CASE_LABELS[ct] || ct}` : base;
+}
+
+const CASE_LABELS = { transfer: 'Transfer', appeal: 'Appeal', stipulation: 'Stipulation', general: 'General' };
+
 function renderTabs() {
   const root = document.getElementById('tab-strip');
   if (!root) return;
   root.replaceChildren(
     ...workspace.tabs.map((t) => {
-      const label = t.apn || t.address || 'New';
+      const label = tabLabel(t);
       return el('div', {
         class: `ws-tab ${t.key === workspace.activeKey ? 'active' : ''} ${t.dirty ? 'dirty' : ''}`,
         'data-key': String(t.key),
@@ -121,7 +132,7 @@ function updateTabStrip() {
   node.classList.toggle('active', t.key === workspace.activeKey);
   node.classList.toggle('dirty', t.dirty);
   const label = node.querySelector('.ws-tab-label');
-  if (label) label.textContent = (t.apn || t.address || 'New') + (t.dirty ? ' ●' : '');
+  if (label) label.textContent = tabLabel(t) + (t.dirty ? ' ●' : '');
 }
 
 // Switch to another open tab: snapshot the current tab's data into its record
@@ -131,6 +142,10 @@ async function switchToTab(key) {
   if (key === workspace.activeKey) return;
   const target = workspace.tabs.find((t) => t.key === key);
   if (!target) return;
+  // The tab strip only exists inside the appraisal view. Opening a parcel that
+  // is already open from the landing or parcel page lands here with no panes
+  // mounted, and the re-render below would throw into a dead element.
+  if (!document.getElementById('report-root')) showAppraisal();
   snapshotActiveTab();
   if (target.portfolio) {
     state.id = target.id ?? null;
@@ -143,23 +158,32 @@ async function switchToTab(key) {
   } else if (target.id !== null) {
     try { await loadAppraisal(target.id); }
     catch (e) { toast(`Open failed: ${e.message}`, true); return; }
+  } else {
+    // Nothing to restore and nothing to load from: a blank, never-saved tab.
+    // Start it fresh rather than adopting whatever is on screen — that is how
+    // one tab's parcel used to bleed into another's.
+    newAppraisal();
+    state.dirty = false;
   }
   target.data = state.data;
   target.portfolio = portfolioPayload();
+  target.caseType = state.data?.property?.caseType || target.caseType;
   workspace.activeKey = key;
   renderTabs();
   renderForm(); renderReport(); refreshTopBar(); renderParcelStrip();
   scheduleAutosave();
 }
 
-// Find an open tab for the given APN (saved or unsaved), normalizing both sides
-// to a trimmed string so number/string mismatches don't slip past. Returns the
-// tab or null. Used by the open paths to focus an existing tab instead of
-// spawning a duplicate for the same parcel.
-function findTabByApn(apn) {
+// Find an open tab for the given APN *and* case type, normalizing both sides to
+// trimmed strings so number/string mismatches don't slip past. Returns the tab
+// or null. Used by the open paths to focus an existing tab instead of spawning
+// a duplicate. Keyed on the case type as well as the APN: a transfer and an
+// appeal for the same parcel are two different reports, and both must be open.
+function findTabFor(apn, caseType) {
   const a = String(apn ?? '').trim();
   if (!a) return null;
-  return workspace.tabs.find((t) => String(t.apn ?? '').trim() === a) || null;
+  const ct = caseType || 'transfer';
+  return workspace.tabs.find((t) => String(t.apn ?? '').trim() === a && tabCaseType(t) === ct) || null;
 }
 
 // Close a tab. No server write on close: unsaved changes are simply discarded
@@ -433,7 +457,10 @@ async function showList() {
     el('div', { class: 'list-view' },
       el('div', { class: 'list-head' },
         el('h2', {}, 'Appraisals'),
-        el('button', { class: 'btn primary', onclick: () => { newAppraisal(); showAppraisal(); } }, '+ New Appraisal'),
+        // openNew, not a bare newAppraisal(): the latter resets state without
+        // snapshotting the open tab or registering one, which left the previous
+        // tab's data orphaned and its key still marked active (unclickable).
+        el('button', { class: 'btn primary', onclick: openNew }, '+ New Appraisal'),
       ),
       el('table', { class: 'list-table' },
         el('thead', {}, el('tr', {}, ['APN', 'Address', 'City', 'Report Date', 'Final Value', 'Updated', ''].map((h) => el('th', {}, h)))),
@@ -895,10 +922,10 @@ function openFromWorkQueue(type, r, allRows) {
   // Preserve the current tab's in-progress data before resetting state (matches
   // openNew) so re-opening a row never silently discards an open appraisal.
   snapshotActiveTab();
-  // If this APN is already open in a tab, focus it instead of creating a
-  // duplicate. Unsaved tabs aren't deduped by id (addTab), so we dedupe by APN
-  // here — clicking the same work-queue row twice must not spawn two tabs.
-  const existing = findTabByApn(r.PIN);
+  // If this APN is already open as this case type, focus it instead of creating
+  // a duplicate. Unsaved tabs aren't deduped by id (addTab), so we dedupe here —
+  // clicking the same work-queue row twice must not spawn two tabs.
+  const existing = findTabFor(r.PIN, meta.caseType);
   if (existing) { switchToTab(existing.key); return; }
   newAppraisal();
   const d = state.data;
@@ -1013,12 +1040,8 @@ function commitNewAppraisal(message) {
 async function openTransfer(r) {
   const apn = String(r.apn || '').trim();
   if (apn) {
-    const openTab = findTabByApn(apn);
-    if (openTab) {
-      if (!document.getElementById('report-root')) showAppraisal();
-      switchToTab(openTab.key);
-      return;
-    }
+    const openTab = findTabFor(apn, 'transfer');
+    if (openTab) { switchToTab(openTab.key); return; }
   }
   newAppraisal();
   const d = state.data;
@@ -1074,8 +1097,9 @@ function transferDesc(r) {
 // transfer's property characteristics.
 async function openTransferComp(r) {
   const apn = String(r.apn || '').trim();
-  // Focus an already-open tab for this APN instead of spawning a duplicate.
-  const openTab = findTabByApn(apn);
+  // Focus an already-open transfer tab for this APN instead of spawning a
+  // duplicate. An appeal on the same parcel is a different report — leave it be.
+  const openTab = findTabFor(apn, 'transfer');
   if (openTab) { switchToTab(openTab.key); return; }
   const existing = apn.length > 0
     ? apnAppraisals.find((a) => String(a.apn || '').trim() === apn)
@@ -1983,8 +2007,10 @@ function applyParcelFields(d, p) {
 }
 
 async function openAppraisalFromParcel(apn, caseType = 'transfer') {
-  // Focus an already-open tab for this APN instead of spawning a duplicate.
-  const openTab = findTabByApn(apn);
+  // Focus an already-open tab for this APN *as this case type* instead of
+  // spawning a duplicate. A transfer already open on this parcel must not
+  // swallow the appeal — they are two reports the appraiser works side by side.
+  const openTab = findTabFor(apn, caseType);
   if (openTab) { switchToTab(openTab.key); return; }
   snapshotActiveTab();   // preserve the active tab's edits before resetting state
   newAppraisal();
