@@ -140,6 +140,19 @@ test('computeCost sums improvements, applies depreciation, adds land', () => {
   assert.equal(r.totalDepreciation, 20000);     // 12500 + 5000 + 2500
   assert.equal(r.depreciatedCost, 105000);
   assert.equal(r.valueByCost, 155000);          // 50000 land + 105000
+  assert.equal(r.exactValueByCost, 155000);
+});
+
+test('computeCost states the indicated value in round thousands', () => {
+  // A unit cost with cents makes the schedule's sum land off a round thousand,
+  // so the exact figure has to survive alongside the rounded one.
+  const data = makeData({
+    improvements: { primary: { grossFloorArea: 1000, unitCost: 100.5 } },
+  });
+  const r = computeCost(data);
+  assert.equal(r.exactValueByCost, 150500);     // 100500 + 50000 land
+  assert.equal(r.valueByCost, 151000);
+  assert.ok(r.valueByCost % 1000 === 0, 'the carried-forward figure is a round thousand');
 });
 
 test('computeIncome walks the income schedule to value (NNN: no taxes)', () => {
@@ -154,7 +167,8 @@ test('computeIncome walks the income schedule to value (NNN: no taxes)', () => {
   assert.equal(r.propertyTaxes, 0);             // NNN tenants pay taxes
   assert.equal(r.netOperatingIncome, 7980);
   assert.equal(r.overallRate, 33.5);            // (600 + 3420) / 12000
-  assert.equal(r.valueByIncome, 159600);        // 7980 / 0.05
+  assert.equal(r.exactValueByIncome, 159600);   // 7980 / 0.05
+  assert.equal(r.valueByIncome, 160000);        // stated in round thousands
 });
 
 test('computeIncome deducts property taxes for MG / FSG rent types', () => {
@@ -165,7 +179,8 @@ test('computeIncome deducts property taxes for MG / FSG rent types', () => {
   assert.equal(r.propertyTaxes, 114);           // 1% of 11400 EGI
   assert.equal(r.netOperatingIncome, 7866);     // 11400 - 3420 - 114
   assert.equal(r.overallRate, 34.45);           // (600 + 3420 + 114) / 12000
-  assert.equal(r.valueByIncome, 157320);        // 7866 / 0.05
+  assert.equal(r.exactValueByIncome, 157320);   // 7866 / 0.05
+  assert.equal(r.valueByIncome, 157000);        // stated in round thousands
 });
 
 test('computeSales correlates adjusted $/SF to the subject (and counts comps)', () => {

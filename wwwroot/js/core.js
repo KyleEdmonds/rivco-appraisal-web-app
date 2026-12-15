@@ -128,7 +128,11 @@ export function computeCost(data) {
     physicalDepreciation: round2(physicalDepreciation),
     totalDepreciation: round2(totalDepreciation),
     depreciatedCost: round2(depreciatedCost),
-    valueByCost: round2(valueByCost),
+    // Stated in round thousands, like the other two approaches. The exact sum is
+    // kept because the cost schedule's own rows are line items that must still
+    // add up to something a reader can check.
+    valueByCost: roundTo1000(valueByCost),
+    exactValueByCost: round2(valueByCost),
   };
 }
 
@@ -192,7 +196,11 @@ export function computeIncome(data) {
     propertyTaxes: round2(propertyTaxes),
     overallRate: round2(overallRate),
     netOperatingIncome: round2(netOperatingIncome),
-    valueByIncome: round2(valueByIncome),
+    // NOI / cap rate carries cents; the indicated value is stated in round
+    // thousands. The income sheet shows the exact figure over the rounded one,
+    // so both are returned.
+    valueByIncome: roundTo1000(valueByIncome),
+    exactValueByIncome: round2(valueByIncome),
   };
 }
 
@@ -479,8 +487,8 @@ export const AUTOPOPULATE = {
 
 const ZERO_COMPUTED = {
   landAcres: 0,
-  cost: { costNewImprovements: 0, physicalDepreciation: 0, totalDepreciation: 0, depreciatedCost: 0, valueByCost: 0 },
-  income: { totalPgi: 0, vcLoss: 0, effectiveGrossIncome: 0, operatingExpenses: 0, propertyTaxes: 0, overallRate: 0, netOperatingIncome: 0, valueByIncome: 0 },
+  cost: { costNewImprovements: 0, physicalDepreciation: 0, totalDepreciation: 0, depreciatedCost: 0, valueByCost: 0, exactValueByCost: 0 },
+  income: { totalPgi: 0, vcLoss: 0, effectiveGrossIncome: 0, operatingExpenses: 0, propertyTaxes: 0, overallRate: 0, netOperatingIncome: 0, valueByIncome: 0, exactValueByIncome: 0 },
   sales: { valueBySales: 0, exactValueBySales: 0, count: 0, correlatedSF: 0, subjectSF: 0 },
   totalAssessed: 0,
 };
@@ -548,9 +556,9 @@ const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency
 const numberFmt = new Intl.NumberFormat('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
 
 export function fmtCurrency(n) { return currencyFmt.format(safe(n)); }
-// The sales-comparison indicated value is a rate × area product, so it carries
-// cents that fmtCurrency() drops. The sales sheet shows both: the exact product
-// and the whole-dollar figure the report actually carries forward.
+// Every approach's indicated value is stated in round thousands, which drops the
+// cents a rate × area or NOI ÷ cap product carries. The sheets show both: the
+// exact figure and the rounded one the report carries forward.
 const currencyFmtExact = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 });
 export function fmtCurrencyExact(n) { return currencyFmtExact.format(safe(n)); }
 export function fmtNumber(n) { return numberFmt.format(safe(n)); }

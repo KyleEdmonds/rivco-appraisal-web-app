@@ -1030,9 +1030,12 @@ function incomeSection(d, comp) {
     : inc.rentType === 'FSG' ? 'Full-Service Gross' : 'Triple Net (NNN)';
   const rate = `$${Number(inc.pgiPerSf || 0).toFixed(2)}`;
   // The value bar shows the exact computed value plus the rounded figure
-  // (nearest $1,000, matching the left-pane green bar).
-  const exact = fmtCurrency(i.valueByIncome);
-  const rounded = fmtCurrencyRounded(i.valueByIncome);
+  // (nearest $1,000, matching the left-pane green bar). computeIncome rounds at
+  // the source, so the exact figure comes from the key that still holds it —
+  // fmtCurrency on valueByIncome would just repeat the rounded one with a
+  // decimal point.
+  const exact = fmtCurrencyExact(i.exactValueByIncome ?? i.valueByIncome);
+  const rounded = fmtCurrency(i.valueByIncome);
   // "as of the … effective date" phrase — omitted entirely when no effective
   // date is set (fmtDate would otherwise render an em dash mid-sentence).
   const effPhrase = d.property.effectiveDate
@@ -1100,7 +1103,12 @@ function costSection(d, comp) {
       c.totalDepreciation > 0 ? schedLine('Total Depreciation', `(${fmtCurrency(c.totalDepreciation)})`, { neg: true }) : null,
       schedLine('Depreciated Cost of Improvements', fmtCurrency(c.depreciatedCost)),
       schedLine('Plus: Land Value', fmtCurrency(d.land.landValue)),
-      schedValueBar('Value by Cost Approach', fmtCurrency(c.valueByCost)),
+      // The schedule above is additive, so the bar names the figure the lines
+      // actually add to as well as the rounded indicated value — otherwise the
+      // bottom line looks like an arithmetic error. Whole dollars on both sides:
+      // every line above is rendered that way, so cents here would be invented.
+      schedValueBar('Value by Cost Approach',
+        `${fmtCurrency(c.exactValueByCost ?? c.valueByCost)} (rounded: ${fmtCurrency(c.valueByCost)})`),
     ),
     d.cost.costNotes ? el('p', { class: 'notes' }, d.cost.costNotes) : null,
   );
