@@ -1356,7 +1356,7 @@ export function renderReport() {
     const pfCover = portfolioCoverView(agg);
     const bodySheets = [
       { section: 'subject', content: portfolioSubjectSheet(agg) },
-      { section: 'sales', content: salesSheet(d, comp) },
+      { section: 'sales', content: salesSheet(d, comp), cls: 'sheet-sales' },
       ...compDetailSheets(d, comp).map((c, ci) => ({ section: 'sales', content: c, cls: 'sheet-fixed', anchor: `comp-${ci}` })),
       { section: 'subject', content: mapSheet(d, comp) },
       // Cost page (only when the cost approach is actually used).
@@ -1401,7 +1401,10 @@ export function renderReport() {
     // vertical space and the photo grid (1fr rows) distributes within it, instead
     // of the images rendering at full intrinsic size and pushing to extra pages.
     { section: 'subject', content: subjectPropertySheet(d, comp), cls: 'sheet-fixed' },
-    { section: 'sales', content: salesSheet(d, comp) },
+    // The sales comparison sheet is pinned to one page too (sheet-sales): the
+    // grid fills the leftover space and fitSalesGrid() scales it down when a
+    // large comparable set would otherwise overflow.
+    { section: 'sales', content: salesSheet(d, comp), cls: 'sheet-sales' },
     // Comp detail sheets get the same fixed-height pin as the subject sheet so
     // their photo box (flex:1) crops to one page instead of spilling.
     ...compDetailSheets(d, comp).map((c, ci) => ({ section: 'sales', content: c, cls: 'sheet-fixed', anchor: `comp-${ci}` })),
@@ -1469,8 +1472,48 @@ export function fitSheets() {
     sh.style.width = `${SHEET_W}px`;
     sh.style.zoom = `${s}`;
   });
+  fitSalesGrid();
   const pct = document.querySelector('.staging-toolbar .zoom-pct');
   if (pct) pct.textContent = `${Math.round(s * 100)}%`;
+}
+
+// The sales comparison sheet is pinned to one letter page, so its grid has to
+// fit whatever the body has left after the heading, the correlated-value bar,
+// the conclusion paragraph and the remarks. A full comparable set does not fit
+// at the roomier on-screen spacing, so binary-search the fit factor --sf (the
+// CSS multiplies every grid metric by it) down to the largest value that does
+// fit. Measured at the sheet's natural 816px width, which is exactly 8.5in at
+// 96dpi, so the same factor holds when the sheet prints. The 0.97 target keeps
+// a hair of slack for the print pass, which lays out in the static Segoe UI
+// face rather than the variable one the preview uses.
+function fitSalesGrid() {
+  const sheet = document.querySelector('#report-root .sheet-sales');
+  if (!sheet) return;
+  const wrap = sheet.querySelector('.sales-grid-wrap');
+  const table = wrap && wrap.querySelector('.sales-grid');
+  if (!wrap || !table) return;
+  // The wrap is the only flex item allowed to shrink (min-height: 0), so its
+  // laid-out height IS the space the grid has. Compare that against the grid's
+  // natural height — measured with the stretch-to-fill rule lifted, since
+  // height:100% would mask the very overflow being looked for.
+  table.style.height = 'auto';
+  const fits = () => table.offsetHeight <= wrap.clientHeight * 0.97;
+  if (!fits()) {
+    let lo = 0.55, hi = 1;
+    sheet.style.setProperty('--sf', '1');
+    if (!fits()) {
+      for (let i = 0; i < 6 && !fits(); i += 1) {
+        const mid = (lo + hi) / 2;
+        sheet.style.setProperty('--sf', mid.toFixed(3));
+        if (fits()) lo = mid; else hi = mid;
+      }
+      sheet.style.setProperty('--sf', lo.toFixed(3));
+    }
+  }
+  // Stretch the grid over whatever the body has left over: a table distributes
+  // extra height across its rows, so the page reads as full instead of trailing
+  // white space above the footer.
+  table.style.height = table.offsetHeight <= wrap.clientHeight ? '100%' : 'auto';
 }
 
 // Scroll the preview pane to the given form-tab section (cover / subject /

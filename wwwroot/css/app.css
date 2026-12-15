@@ -1430,6 +1430,38 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
   color: var(--ink-2);
 }
 
+/* --- sales comparison sheet: exactly one letter page -----------------------
+   The sheet is pinned to 1056px (8.5×11in at 96dpi) so it can never spill onto
+   a second page, and the body is a flex column so the grid absorbs whatever
+   vertical space is left over — a table distributes its extra height across
+   its rows, so the page reads as full rather than half-empty.
+
+   A full comparable set does not fit at the roomier on-screen spacing, so every
+   metric below is expressed against --sf, a single fit factor. fitSheets()
+   measures the real overflow and sets --sf (0.55–1) on the sheet, so a small
+   comparable set prints at full size and a large one compresses just enough to
+   fit. The factor lives on the element, so the preview and the PDF share one
+   layout — no print-only overrides. It is scoped to .sheet so the editable
+   grid in the left pane keeps its roomier spacing. */
+.sheet.sheet-sales { height: 1056px; overflow: hidden; }
+.sheet.sheet-sales .sheet-body { display: flex; flex-direction: column; min-height: 0; }
+.sheet.sheet-sales .sales-grid-wrap { flex: 1 1 auto; min-height: 0; overflow: hidden; }
+.sheet.sheet-sales .sales-grid { height: 100%; }
+.sheet.sheet-sales .sheet-h { font-size: calc(13px * var(--sf, 1)); padding-bottom: calc(4px * var(--sf, 1)); margin: 0 0 calc(10px * var(--sf, 1)); }
+.sheet.sheet-sales .sales-grid { font-size: calc(14px * var(--sf, 1)); }
+.sheet.sheet-sales .sales-grid thead th { padding: calc(6px * var(--sf, 1)) calc(10px * var(--sf, 1)); font-size: calc(14px * var(--sf, 1)); }
+.sheet.sheet-sales .sales-grid td { padding: calc(4px * var(--sf, 1)) calc(10px * var(--sf, 1)); font-size: calc(14px * var(--sf, 1)); }
+.sheet.sheet-sales .sales-grid td.row-label { font-size: calc(14px * var(--sf, 1)); }
+.sheet.sheet-sales .sales-grid tr.section-row td { padding: calc(5px * var(--sf, 1)) calc(10px * var(--sf, 1)); font-size: calc(13px * var(--sf, 1)); }
+.sheet.sheet-sales .thumb-row td { padding: calc(6px * var(--sf, 1)) calc(4px * var(--sf, 1)); }
+.sheet.sheet-sales .thumb-row img { height: calc(80px * var(--sf, 1)); max-width: calc(120px * var(--sf, 1)); }
+.sheet.sheet-sales .grid-thumb-ph { height: calc(80px * var(--sf, 1)); max-width: calc(120px * var(--sf, 1)); }
+.sheet.sheet-sales .sales-correlated { padding: calc(10px * var(--sf, 1)) calc(14px * var(--sf, 1)); margin-top: calc(10px * var(--sf, 1)); }
+.sheet.sheet-sales .sales-correlated .sc-left { font-size: calc(17px * var(--sf, 1)); }
+.sheet.sheet-sales .sales-correlated .sc-right { font-size: calc(22px * var(--sf, 1)); }
+.sheet.sheet-sales .sales-narrative { margin-top: calc(10px * var(--sf, 1)); padding: calc(9px * var(--sf, 1)) calc(14px * var(--sf, 1)); font-size: calc(12.5px * var(--sf, 1)); }
+.sheet.sheet-sales .notes { margin-top: calc(8px * var(--sf, 1)); font-size: calc(11px * var(--sf, 1)); }
+
 /* comp sub-tabs */
 .comp-subtabs { display: flex; border-bottom: 1px solid var(--border-soft); overflow-x: auto; overflow-y: visible; }
 .comp-subtabs button {
@@ -2272,8 +2304,11 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
     break-after: page;
   }
   /* The subject page is always one sheet: pin it to exactly 11in so the photos
-     fill the leftover space and never spill onto a second page. */
+     fill the leftover space and never spill onto a second page. The sales
+     comparison sheet is pinned the same way (its grid is scaled to fit by
+     fitSheets(), so nothing is clipped here). */
   .sheet.sheet-fixed { height: 11in !important; }
+  .sheet.sheet-sales { height: 11in !important; }
   /* The body clips on screen (fixed 1056px sheet); in print let it grow so
      tall content isn't cut off at the bottom of the page. */
   .sheet-body { overflow: visible !important; }
