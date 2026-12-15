@@ -1345,15 +1345,13 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
   display: block; resize: none; overflow: hidden; min-height: 0;
   field-sizing: content; line-height: 1.35;
 }
-/* The date cell clips its own text: the column is ~104px, which leaves an ~86px
-   content box, and mm/dd/yyyy does not fit in that at the grid's 14px. The
-   calendar indicator is not the culprit — hiding it entirely still clipped the
-   year at 14px, and it reserves a fixed slot at every size it is drawn, so
-   shrinking it buys nothing. 12px is the smallest size that reads the full date
-   in the box; the indicator is hidden to give the text the whole box, and
-   editCell() re-opens the picker on click so the calendar is still one click
-   away. */
-.sales-grid .sg-cell[type="date"] { font-size: 12px; padding: 4px 6px; }
+/* The date input keeps the grid's 14px so it matches every other field. It used
+   to be dropped to 12px, when the column was ~104px under the pane's 1.2 zoom
+   and mm/dd/yyyy genuinely did not fit; the zoom neutralization on
+   .sales-grid-wrap.sg-edit widened it to ~113px, and mm/dd/yyyy now measures 71px
+   against a 100px content box. The calendar indicator stays hidden — it reserves
+   a fixed slot at every size it is drawn — and editCell() re-opens the picker on
+   click so the calendar is still one click away. */
 .sales-grid .sg-cell[type="date"]::-webkit-calendar-picker-indicator { display: none; }
 
 /* sales comparison grid */
