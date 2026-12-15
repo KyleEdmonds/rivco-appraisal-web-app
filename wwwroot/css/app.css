@@ -1237,10 +1237,12 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
 /* Action buttons row (below the filters). */
 .repo-actions { display: flex; gap: 8px; margin-bottom: 8px; }
 .repo-results { max-height: 260px; overflow: auto; border: 1px solid var(--line); border-radius: 0; background: #fff; }
-/* Fixed layout: column widths come from the header row, so the table always
-   fits the pane width (no horizontal scroll). The address column is the only
-   flexible one and absorbs the leftover space. */
-.repo-results table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 13px; }
+/* Fixed layout: column widths come from the header row. The min-width reserves
+   room for the address column — the only flexible one — because under
+   table-layout:fixed a column with no width is starved to zero once the fixed
+   widths fill the table. The left pane is zoomed 1.2x, so on a narrow window
+   the results box scrolls sideways rather than dropping the address. */
+.repo-results table { width: 100%; min-width: 740px; table-layout: fixed; border-collapse: collapse; font-size: 13px; }
 .repo-results th {
   position: sticky; top: 0; z-index: 2;
   background: var(--navy);
@@ -1263,14 +1265,10 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
 .repo-results tr.selected td { background: var(--gold-soft); font-weight: 600; }
 .repo-results .num { text-align: right; font-variant-numeric: tabular-nums; }
 .repo-results .sim { text-align: right; font-variant-numeric: tabular-nums; font-weight: 700; }
-/* Pinned tbody: subject row + selected comps stay visible below the header while
-   candidate comps scroll. The header (th) is sticky at top:0 with z-index:2;
-   the pinned tbody sits below it at top:28px with z-index:1. */
-.repo-results tbody.pinned {
-  position: sticky;
-  top: 28px;
-  z-index: 1;
-}
+/* Pinned tbody: the subject row and the selected comps. They are the first rows
+   of the list, in normal flow, with the unselected comps below — not a floating
+   band. (They used to be position:sticky, which laid them over the candidates
+   instead of above them.) The header th stays sticky at top:0. */
 .repo-results tbody.pinned td {
   background: var(--gold-soft);
   font-weight: 600;
@@ -2245,6 +2243,8 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
 .costar-diff tr.gap .cf-costar { color: var(--gold); }
 .cf-opt { display: inline-flex; align-items: center; gap: 3px; margin-right: 10px; cursor: pointer; }
 .cf-opt input { margin: 0; }
+/* A field the county has no value for: listed for confirmation, no choice. */
+.costar-diff .cf-only { font-size: 10px; letter-spacing: 0.04em; color: var(--muted-2); }
 .list-table { width: 100%; border-collapse: collapse; font-size: 11px; }
 .list-table th {
   background: var(--navy);

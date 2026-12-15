@@ -1227,19 +1227,22 @@ function renderRepoResults() {
     return;
   }
 
-  // Ten columns (land/age live in the comp form). Fixed widths + a flexible
-  // address column keep the table within the pane width so it never scrolls
-  // horizontally.
+  // Nine columns (land/clear height live in the comp form). Each fixed width is
+  // the column's measured floor — the widest of its header and its cell content,
+  // plus padding — so nothing ellipsizes. The table's min-width (app.css) then
+  // reserves room for the address column, the only flexible one.
   const COLS = [
-    ['similarity', 'Sim', 58],
-    ['apn', 'APN', 92],
+    ['similarity', 'Sim', 52],
+    ['apn', 'APN', 80],
     ['address', 'Address', null],
-    ['city', 'City', 90],
-    ['saleDate', 'Date', 86],
-    ['price', 'Price', 96],
+    ['city', 'City', 100],
+    // The subject row is bold, and bold MM/DD/YYYY is the widest date string in
+    // the column — 80px clipped it by a pixel.
+    ['saleDate', 'Date', 84],
+    ['price', 'Price', 82],
     ['psf', '$/SF', 58],
-    ['buildingArea', 'Bldg SF', 70],
-    ['yearBuilt', 'Yr Bld', 64],
+    ['buildingArea', 'Bldg SF', 72],
+    ['yearBuilt', 'Yr Bld', 66],
   ];
 
   const header = el('tr', {},
@@ -1434,6 +1437,9 @@ function costarDisplay(field, v) {
   if (field === 'price') return v ? fmtCurrency(v) : '—';
   if (field === 'buildingArea') return v ? fmtNumber(v) : '—';
   if (field === 'landArea') return v ? fmtAcresNum(v, 2) : '—';
+  // parseNum turns a blank cell into 0, which would otherwise read as a real
+  // zero-year-old building or a zero-foot ceiling.
+  if (field === 'age' || field === 'clearHeight') return v ? String(v) : '—';
   return String(v);
 }
 
@@ -1450,11 +1456,15 @@ function costarDiffRow(idx, f, choices, rerender) {
   return el('tr', { class: cls.trim() },
     el('td', { class: 'cf-label' }, f.label),
     el('td', { class: 'cf-costar' }, costarDisplay(f.field, f.costar)),
-    el('td', { class: 'cf-county' }, costarDisplay(f.field, f.county)),
-    el('td', { class: 'cf-src' },
-      el('label', { class: 'cf-opt' }, radio('costar'), el('span', {}, 'CoStar')),
-      el('label', { class: 'cf-opt' }, radio('county'), el('span', {}, 'County')),
-    ),
+    el('td', { class: 'cf-county' }, f.costarOnly ? '' : costarDisplay(f.field, f.county)),
+    el('td', { class: 'cf-src' }, f.costarOnly
+      // No county value exists to choose, so the row is shown for confirmation
+      // only — CoStar's value is used unconditionally.
+      ? el('span', { class: 'cf-only' }, 'CoStar only')
+      : [
+          el('label', { class: 'cf-opt' }, radio('costar'), el('span', {}, 'CoStar')),
+          el('label', { class: 'cf-opt' }, radio('county'), el('span', {}, 'County')),
+        ]),
   );
 }
 

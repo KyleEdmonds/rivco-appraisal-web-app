@@ -237,6 +237,35 @@ test('a blank CoStar field is a gap, not a conflict', () => {
   assert.equal(byField.quality.missing, true);
 });
 
+// Clear height is the characteristic an industrial appraiser adjusts on, and the
+// county's building details carry no age or clear height at all — so those rows
+// are shown for confirmation but offer no source choice.
+test('age and clear height are listed as CoStar-only', () => {
+  const { records } = parseCostarRows([COSTAR_REAL_HEADERS]);
+  const { fields } = diffCostarVsParcel(records[0], PARCEL);
+  const byField = Object.fromEntries(fields.map((f) => [f.field, f]));
+
+  assert.equal(byField.clearHeight.costarOnly, true);
+  assert.equal(byField.clearHeight.costar, 28);
+  assert.equal(byField.clearHeight.county, '');
+  assert.equal(byField.clearHeight.conflict, false);
+
+  assert.equal(byField.age.costarOnly, true);
+  assert.equal(byField.age.costar, 37);
+
+  // A field both sources can supply still offers the choice.
+  assert.equal(byField.buildingArea.costarOnly, false);
+});
+
+test('a CoStar-only field is never blanked by a county choice', () => {
+  const { records } = parseCostarRows([COSTAR_REAL_HEADERS]);
+  const { county } = diffCostarVsParcel(records[0], PARCEL);
+  const all = Object.fromEntries(diffCostarVsParcel(records[0], county, {}).fields.map((f) => [f.field, 'county']));
+  const out = resolveCostarSources(records[0], county, all);
+  assert.equal(out.clearHeight, 28);
+  assert.equal(out.age, 37);
+});
+
 test('resolveCostarSources defaults to CoStar and honors a county choice', () => {
   const costar = { ...parseCostarRows([COSTAR_ROWS[0]]).records[0], buildingArea: 11000 };
   const { county } = diffCostarVsParcel(costar, PARCEL);

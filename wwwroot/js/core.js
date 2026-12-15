@@ -1680,9 +1680,10 @@ export function parcelToCompFields(p) {
 }
 
 // Fields the review dialog offers a source choice for — i.e. the fields BOTH
-// sources can supply. Zoning is deliberately absent: the county parcel record
-// carries no Zoning key, so there is never a choice to make and CoStar's value
-// simply passes through.
+// sources can supply. A third element marks a field the county can never
+// supply: it is listed so the appraiser can see what CoStar said, but there is
+// nothing to choose between, so no radio is drawn and the county value is never
+// substituted.
 const COMPARE_FIELDS = [
   ['apn', 'APN'],
   ['address', 'Address'],
@@ -1695,6 +1696,12 @@ const COMPARE_FIELDS = [
   ['quality', 'Quality'],
   ['condition', 'Condition'],
   ['propertyType', 'Property Type'],
+  // The county's building details are Building Type, Year Built, Cond, Quality,
+  // Stories, Framing, Actual Area sqft and friends — no age and no clear
+  // height. Clear height is the one industrial appraisers actually adjust on,
+  // so it is worth showing even though CoStar is the only source.
+  ['age', 'Age (yrs)', true],
+  ['clearHeight', 'Clear Height (ft)', true],
 ];
 
 // Tolerances: small differences are noise (rounding, unit conventions), not a
@@ -1720,13 +1727,14 @@ function fieldsAgree(field, a, b) {
 export function diffCostarVsParcel(costar, parcel) {
   const county = parcelToCompFields(parcel);
   if (!county) return { county: null, fields: [] };
-  const fields = COMPARE_FIELDS.map(([key, label]) => {
+  const fields = COMPARE_FIELDS.map(([key, label, costarOnly]) => {
     const cVal = costar?.[key] ?? '';
     const pVal = county[key] ?? '';
     const blank = (v) => v === '' || v === 0 || v === null || v === undefined;
     return {
       field: key,
       label,
+      costarOnly: !!costarOnly,
       costar: cVal,
       county: pVal,
       // A field only counts as a disagreement when BOTH sources have a value;
@@ -1744,7 +1752,10 @@ export function diffCostarVsParcel(costar, parcel) {
 // mutated.
 export function resolveCostarSources(costar, county, choices) {
   const out = { ...costar };
-  for (const [key] of COMPARE_FIELDS) {
+  for (const [key, , costarOnly] of COMPARE_FIELDS) {
+    // A CoStar-only field has no county counterpart to fall back to, so a
+    // stray 'county' choice must not blank it.
+    if (costarOnly) continue;
     if ((choices?.[key] ?? 'costar') === 'county' && county) out[key] = county[key];
   }
   return out;
