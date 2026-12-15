@@ -13,7 +13,7 @@ import {
   rankCompsBySimilarity, scoreComp, defaultLocationAdjustment, locationAdjAfterCityChange, cityRank,
   defaultAgeAdjustment, applyMateriality, AUTOPOPULATE,
   fmtCurrency, fmtNumber, fmtPct, fmtAcresNum, fmtCurrencyRounded,
-  roundTo1000, roundTo5000, floorTo1000, titleCase, normalizeCity, fmtDate, fmtDateMDY, todayISO,
+  roundTo1000, roundTo5000, floorTo1000, titleCase, normalizeCity, fmtDate, fmtDateMDY, todayISO, compKey,
   hasCostData, hasIncomeData,
 } from '../wwwroot/js/core.js';
 
@@ -110,6 +110,12 @@ test('fmtDate / fmtDateMDY parse ISO dates', () => {
   assert.equal(fmtDate(''), '—');
   assert.equal(fmtDateMDY('2024-1-5'), '01/05/2024');
   assert.equal(fmtDateMDY(''), '');
+});
+
+test('compKey separates two sales of the same parcel', () => {
+  assert.notEqual(compKey('211060012', '2026-02-22'), compKey('211060012', '2025-12-30'));
+  assert.equal(compKey('211060012', '2026-02-22'), compKey(' 211060012 ', '2026-02-22'));
+  assert.equal(compKey('', ''), compKey(null, undefined));
 });
 
 test('todayISO returns a valid local YYYY-MM-DD', () => {

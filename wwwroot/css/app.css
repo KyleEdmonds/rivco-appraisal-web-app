@@ -1236,13 +1236,19 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
 .repo-select-opt.sel { font-weight: 600; color: var(--navy-dark); background: var(--gold-soft); }
 /* Action buttons row (below the filters). */
 .repo-actions { display: flex; gap: 8px; margin-bottom: 8px; }
-.repo-results { max-height: 260px; overflow: auto; border: 1px solid var(--line); border-radius: 0; background: #fff; }
+/* zoom: 0.8333 is 1 / 1.2 — it cancels the `.pane-left > * { zoom: 1.2 }` above
+   for this box alone, so the table gets the pane's full layout width instead of
+   5/6 of it. The box renders at the same size; only its contents render smaller
+   relative to the rest of the pane. max-height is raised to match, since a
+   neutralized zoom renders ~17% shorter at the same specified value. */
+.repo-results { zoom: 0.8333; max-height: 312px; overflow: auto; border: 1px solid var(--line); border-radius: 0; background: #fff; }
 /* Fixed layout: column widths come from the header row. The min-width reserves
    room for the address column — the only flexible one — because under
    table-layout:fixed a column with no width is starved to zero once the fixed
-   widths fill the table. The left pane is zoomed 1.2x, so on a narrow window
-   the results box scrolls sideways rather than dropping the address. */
-.repo-results table { width: 100%; min-width: 740px; table-layout: fixed; border-collapse: collapse; font-size: 13px; }
+   widths fill the table. The fixed columns sum to 506px, so 550px leaves
+   Address a ~44px floor and it takes the remainder above that — the floor is
+   set so a 1366px laptop window (578px of pane) never scrolls sideways. */
+.repo-results table { width: 100%; min-width: 550px; table-layout: fixed; border-collapse: collapse; font-size: 12px; }
 .repo-results th {
   position: sticky; top: 0; z-index: 2;
   background: var(--navy);
@@ -1251,16 +1257,25 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
   text-transform: uppercase;
   letter-spacing: 0.05em;
   text-align: left;
-  padding: 5px 8px;
+  padding: 4px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .repo-results th.sortable { cursor: pointer; user-select: none; }
 .repo-results th.sortable:hover { background: var(--navy-dark); }
-.repo-results th .sort-ind { opacity: 0.5; margin-left: 3px; }
+/* The sort glyph costs ~10px per header, and eight of them is both width and
+   noise. Show it only on the sorted column and on hover; the pointer cursor and
+   the title still say the header is sortable. */
+.repo-results th .sort-ind { display: none; margin-left: 2px; }
+.repo-results th:hover .sort-ind,
+.repo-results th.sorted .sort-ind { display: inline; opacity: 0.7; }
 .repo-results th.sorted .sort-ind { opacity: 1; }
-.repo-results td { padding: 4px 6px; border-bottom: 1px solid #e2e8f0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.repo-results td { padding: 3px 4px; border-bottom: 1px solid #e2e8f0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Zebra stripes on the candidate list only — the pinned block keeps its gold
+   background, and a long list of near-identical rows is otherwise hard to track
+   across. */
+.repo-results tbody:not(.pinned) tr:nth-child(even) td { background: #f8fafc; }
 .repo-results tr:hover td { background: var(--bg); }
 .repo-results tr.selected td { background: var(--gold-soft); font-weight: 600; }
 .repo-results .num { text-align: right; font-variant-numeric: tabular-nums; }
@@ -1284,16 +1299,20 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
   color: var(--gold); white-space: nowrap;
 }
 /* Selected-comp reorder controls: ▲/▼ swap a comp with its neighbor (the
-   comparables array order is the comp number), with the live "Comp N" badge
-   between them so the appraiser sees exactly which number moves where. */
-.repo-results .comp-row-actions { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
-.repo-results .comp-order { display: inline-flex; align-items: center; gap: 2px; }
-.repo-results .comp-order-btn { min-width: 20px; padding: 1px 4px; line-height: 1.2; }
+   comparables array order is the comp number), with the comp number between
+   them so the appraiser sees exactly which number moves where. The cell is
+   deliberately tight — the whole point is that Remove stays reachable without
+   a horizontal scroll, so the badge is a bare digit rather than "Comp N". */
+.repo-results .repo-act { text-align: center; }
+.repo-results .comp-row-actions { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
+.repo-results .comp-order { display: inline-flex; align-items: center; gap: 1px; }
+.repo-results .comp-order-btn { min-width: 16px; padding: 1px 2px; line-height: 1.2; }
 .repo-results .comp-order-btn:disabled { opacity: 0.35; cursor: default; }
 .repo-results .comp-order-num {
-  font-size: 10px; font-weight: 700; letter-spacing: 0.04em; color: var(--gold);
-  white-space: nowrap; min-width: 46px; text-align: center;
+  font-size: 11px; font-weight: 700; color: var(--gold);
+  white-space: nowrap; min-width: 14px; text-align: center;
 }
+.repo-results .comp-remove { min-width: 18px; padding: 1px 4px; font-weight: 700; line-height: 1.2; }
 .repo-results .comp-order-none { color: var(--muted-2); }
 .repo-empty { padding: 12px; font-size: 13px; color: var(--muted-2); text-align: center; }
 

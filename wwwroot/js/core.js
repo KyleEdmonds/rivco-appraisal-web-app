@@ -1761,6 +1761,12 @@ export function resolveCostarSources(costar, county, choices) {
   return out;
 }
 
+// Identity of a single sale record. A parcel can appear more than once in the
+// comp repository (two sales of the same building), so APN alone is not unique.
+export function compKey(parcel, saleDate) {
+  return `${String(parcel || '').trim()}|${String(saleDate || '').trim()}`;
+}
+
 // Parse CSV text and merge into the machine-local comp store.
 // Dedup key: APN + saleDate (against existing local comps and within the file).
 export function importLocalComps(csvText) {
@@ -1768,12 +1774,12 @@ export function importLocalComps(csvText) {
   if (rows.length < 2) return { added: 0, skipped: 0 };
   const header = rows[0].map((h) => String(h).trim().toLowerCase());
   const existing = getLocalComps();
-  const seen = new Set(existing.map((r) => `${r.apn}|${r.saleDate}`));
+  const seen = new Set(existing.map((r) => compKey(r.apn, r.saleDate)));
   let added = 0, skipped = 0;
   for (const row of rows.slice(1)) {
     const rec = csvRowToComp(header, row);
     if (!rec) { skipped++; continue; }
-    const key = `${rec.apn}|${rec.saleDate}`;
+    const key = compKey(rec.apn, rec.saleDate);
     if (seen.has(key)) { skipped++; continue; }
     seen.add(key);
     existing.push(rec);

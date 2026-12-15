@@ -10,7 +10,7 @@ import {
   resolveCoverPhotoUrl, resolvePhotoUrl, resolveCompPhotoUrl, staticMapUrl, photoImg, rankCompsBySimilarity, defaultLocationAdjustment, locationAdjAfterCityChange,
   AUTOPOPULATE, APPEAL_TYPES,
   isPortfolio, selectParcel, addParcel, removeParcel, computePortfolioAggregate,
-  setCustomMapView, clearCustomMapView, effectiveAge,
+  setCustomMapView, clearCustomMapView, effectiveAge, compKey,
 } from './core.js';
 import { renderReport, scrollToSection } from './report.js';
 import { interactiveParcelMap, formatApn } from './mapimg.js';
@@ -1126,7 +1126,6 @@ function repoSortVal(r, key) {
   switch (key) {
     case 'apn': return String(r.apn || '');
     case 'address': return String(r.address || '');
-    case 'city': return String(r.city || '');
     case 'saleDate': return String(r.saleDate || '');
     case 'price': return Number(r.price) || 0;
     case 'psf': return repoPSF(r);
@@ -1181,7 +1180,9 @@ function renderRepoResults() {
   const hiPSF = repoMaxPSF === '' ? null : Number(repoMaxPSF);
   const loDate = parseRepoDate(repoMinDate);
   const hiDate = parseRepoDate(repoMaxDate);
-  const selectedApns = new Set(state.data.sales.comparables.map((c) => c.parcel).filter(Boolean));
+  // Keyed on APN + sale date, not APN alone: the repository can hold two sales
+  // of the same parcel, and selecting one must not pin the other.
+  const selectedKeys = new Set(state.data.sales.comparables.map((c) => compKey(c.parcel, c.saleDate)).filter((k) => !k.endsWith('|')));
 
   // Filter
   let rows = repoRecords.filter((r) => {
@@ -1227,22 +1228,22 @@ function renderRepoResults() {
     return;
   }
 
-  // Nine columns (land/clear height live in the comp form). Each fixed width is
-  // the column's measured floor — the widest of its header and its cell content,
-  // plus padding — so nothing ellipsizes. The table's min-width (app.css) then
-  // reserves room for the address column, the only flexible one.
+  // Eight columns (land/clear height live in the comp form). Each fixed width is
+  // the column's measured floor at the table's 12px font — the widest of its
+  // header and its cell content, plus padding — so nothing ellipsizes. The
+  // table's min-width (app.css) then reserves room for the address column, the
+  // only flexible one. City is folded into Address: it is the widest column and
+  // its information is already in the street address, so one location reads
+  // better than two fragments.
   const COLS = [
-    ['similarity', 'Sim', 52],
-    ['apn', 'APN', 80],
+    ['similarity', 'Sim', 45],
+    ['apn', 'APN', 71],
     ['address', 'Address', null],
-    ['city', 'City', 100],
-    // The subject row is bold, and bold MM/DD/YYYY is the widest date string in
-    // the column — 80px clipped it by a pixel.
-    ['saleDate', 'Date', 84],
-    ['price', 'Price', 82],
-    ['psf', '$/SF', 58],
-    ['buildingArea', 'Bldg SF', 72],
-    ['yearBuilt', 'Yr Bld', 66],
+    ['saleDate', 'Date', 74],
+    ['price', 'Price', 74],
+    ['psf', '$/SF', 52],
+    ['buildingArea', 'Bldg SF', 58],
+    ['yearBuilt', 'Yr Bld', 52],
   ];
 
   const header = el('tr', {},
@@ -1255,7 +1256,7 @@ function renderRepoResults() {
       if (key === 'price' || key === 'psf' || key === 'buildingArea' || key === 'yearBuilt' || key === 'similarity') th.style.textAlign = 'right';
       return th;
     }),
-    el('th', { style: 'width:64px' }, ''),
+    el('th', { class: 'repo-act', style: 'width:80px' }, ''),
   );
 
   // Fixed subject row — quick-glance reference for the subject's characteristics
@@ -1264,11 +1265,11 @@ function renderRepoResults() {
   const imp = state.data.improvements.primary;
   const hasSubjectData = !!(p.apn || p.address || (imp.grossFloorArea || 0) > 0 || (p.salePrice || 0) > 0);
   const subjectPSF = (imp.grossFloorArea || 0) > 0 && (p.salePrice || 0) > 0 ? p.salePrice / imp.grossFloorArea : 0;
+  const subjectPlace = [titleCase(p.address), normalizeCity(p.city)].filter(Boolean).join(', ');
   const subjectRow = hasSubjectData ? el('tr', { class: 'subject-row' },
     el('td', { class: 'sim' }, '—'),
     el('td', {}, p.apn || '—'),
-    el('td', { title: titleCase(p.address) || '' }, titleCase(p.address) || '—'),
-    el('td', {}, normalizeCity(p.city) || '—'),
+    el('td', { title: subjectPlace || '' }, subjectPlace || '—'),
     // Transfers: the subject's transfer date (effective date, matching the
     // report's "Date of Transfer") + transfer price in the Date/Price cells.
     el('td', {}, (p.caseType || 'transfer') === 'transfer' && p.effectiveDate ? fmtDateMDY(p.effectiveDate) : '—'),
@@ -1283,7 +1284,7 @@ function renderRepoResults() {
   const selectedRows = [];
   const candidateRows = [];
   rows.forEach((r) => {
-    if (selectedApns.has(r.apn)) {
+    if (selectedKeys.has(compKey(r.apn, r.saleDate))) {
       selectedRows.push(r);
     } else {
       candidateRows.push(r);
@@ -1292,14 +1293,19 @@ function renderRepoResults() {
   // Order the pinned selected comps by their comp number (the comparables array
   // order), NOT by the filtered/sorted result order, so the pins read Comp 1,
   // Comp 2, Comp 3… top-to-bottom and the ▲▼ reorder controls map to real moves.
-  const compNumByApn = new Map();
-  state.data.sales.comparables.forEach((c, i) => { if (c.parcel) compNumByApn.set(c.parcel, i); });
-  selectedRows.sort((a, b) => (compNumByApn.get(a.apn) ?? 1e9) - (compNumByApn.get(b.apn) ?? 1e9));
+  const compNumByKey = new Map();
+  state.data.sales.comparables.forEach((c, i) => {
+    if (!c.parcel) return;
+    compNumByKey.set(compKey(c.parcel, c.saleDate), i);
+  });
+  selectedRows.sort((a, b) => (compNumByKey.get(compKey(a.apn, a.saleDate)) ?? 1e9)
+    - (compNumByKey.get(compKey(b.apn, b.saleDate)) ?? 1e9));
 
   // Reorder controls for a selected comp: ▲/▼ move it one comp number up/down
-  // (swap with its neighbor). Disabled at the ends of the list.
-  const reorderControls = (apn) => {
-    const idx = compNumByApn.get(apn);
+  // (swap with its neighbor). Disabled at the ends of the list. This is the only
+  // reorder UI in the app — the Comps tab and the grid only pick the active comp.
+  const reorderControls = (r) => {
+    const idx = compNumByKey.get(compKey(r.apn, r.saleDate));
     if (idx == null) return el('span', { class: 'comp-order-none' }, '—');
     const last = state.data.sales.comparables.length - 1;
     return el('span', { class: 'comp-order' },
@@ -1308,7 +1314,7 @@ function renderRepoResults() {
         disabled: idx === 0 ? '' : null,
         onclick: () => moveComp(idx, idx - 1),
       }, '▲'),
-      el('span', { class: 'comp-order-num' }, `Comp ${idx + 1}`),
+      el('span', { class: 'comp-order-num', title: `Comp ${idx + 1} of ${state.data.sales.comparables.length}` }, String(idx + 1)),
       el('button', {
         class: 'btn tiny comp-order-btn', title: 'Move down (swap with the next comp)',
         disabled: idx === last ? '' : null,
@@ -1317,21 +1323,22 @@ function renderRepoResults() {
     );
   };
 
+  const place = (r) => [titleCase(r.address), normalizeCity(r.city)].filter(Boolean).join(', ');
+
   const makeRow = (r, isSelected) => el('tr', { class: isSelected ? 'selected' : '' },
     el('td', { class: 'sim' }, r.__sim > 0 ? `${Math.round(r.__sim)}%` : '—'),
     el('td', {}, r.apn || '—'),
-    el('td', { title: titleCase(r.address) || '' }, titleCase(r.address) || '—'),
-    el('td', {}, normalizeCity(r.city) || '—'),
+    el('td', { title: place(r) || '' }, place(r) || '—'),
     el('td', {}, r.saleDate ? fmtDateMDY(r.saleDate) : '—'),
     el('td', { class: 'num', title: r.price > 0 ? fmtCurrency(r.price) : '' }, r.price > 0 ? fmtCurrency(r.price) : '—'),
     el('td', { class: 'num' }, repoPSF(r) > 0 ? repoPSF(r).toFixed(2) : '—'),
     el('td', { class: 'num' }, r.buildingArea > 0 ? fmtNumber(r.buildingArea) : '—'),
     el('td', { class: 'num' }, repoYearBuilt(r) > 0 ? String(repoYearBuilt(r)) : '—'),
-    el('td', {}, isSelected
+    el('td', { class: 'repo-act' }, isSelected
       ? el('span', { class: 'comp-row-actions' },
-          reorderControls(r.apn),
-          el('button', { class: 'btn tiny danger', title: 'Remove this comp', onclick: () => removeRepoComp(r.apn) }, 'Remove'))
-      : el('button', { class: 'btn tiny', onclick: () => addRepoComp(r) }, '+ Add')),
+          reorderControls(r),
+          el('button', { class: 'btn tiny danger comp-remove', title: 'Remove this comp', onclick: () => removeRepoComp(r) }, '×'))
+      : el('button', { class: 'btn tiny', title: 'Add as a comp', onclick: () => addRepoComp(r) }, '+ Add')),
   );
 
   // Pinned tbody: subject row + selected comps (always visible, not affected by sort/filter)
@@ -1361,10 +1368,13 @@ function addRepoComp(r) {
   refreshComputed();
 }
 
-function removeRepoComp(apn) {
+// Removes the one sale record, not every sale of the parcel — a parcel with two
+// recorded sales must keep its other comp.
+function removeRepoComp(r) {
   const s = state.data.sales;
-  const idx = s.comparables.findIndex((c) => c.parcel === apn);
-  s.comparables = s.comparables.filter((c) => c.parcel !== apn);
+  const key = compKey(r.apn, r.saleDate);
+  const idx = s.comparables.findIndex((c) => compKey(c.parcel, c.saleDate) === key);
+  s.comparables = s.comparables.filter((c) => compKey(c.parcel, c.saleDate) !== key);
   if (idx === activeCompIdx) activeCompIdx = Math.max(0, activeCompIdx - 1);
   else if (idx < activeCompIdx) activeCompIdx -= 1;
   markDirty();
