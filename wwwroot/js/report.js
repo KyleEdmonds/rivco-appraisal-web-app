@@ -833,7 +833,10 @@ function salesSheet(d, comp) {
   // Transfers: the subject's own transfer date (effective date, matching
   // the cover's "Date of Transfer") and cash-equivalent sale price.
   bodyRows.push(
-    row('Transfer Date', (p.caseType || 'transfer') === 'transfer' && p.effectiveDate ? fmtDate(p.effectiveDate) : '', comps.map((c) => (c.saleDate ? fmtDate(c.saleDate) : '—'))),
+    // mm/dd/yyyy rather than the prose fmtDate used elsewhere in the report:
+    // the grid is a column of dates read down a page, and the numeric form is
+    // both narrower (so the column fits) and sortable at a glance.
+    row('Transfer Date', (p.caseType || 'transfer') === 'transfer' && p.effectiveDate ? fmtDateMDY(p.effectiveDate) : '', comps.map((c) => (c.saleDate ? fmtDateMDY(c.saleDate) : '—'))),
     row('Cash Eq. Sale Price', '', comps.map((c) => (c.price > 0 ? fmtCurrency(c.price) : '—'))),
     row('UNADJUSTED VALUE INDICATORS', null, [], { section: true }),
   );

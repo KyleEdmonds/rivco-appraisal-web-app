@@ -1375,6 +1375,14 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
 .sales-meta .sm-k { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
 .sales-meta .sm-v { font-size: 13px; font-weight: 600; color: #0f172a; }
 .sales-grid-wrap { border: 1px solid var(--navy-light); overflow-x: auto; }
+/* .form-root carries zoom: 1.2, which leaves the editable grid a 604px layout
+   box. The dashed APN needs ~101px per data column and the widest row label
+   ~152, so five columns plus the label is ~656px — it cannot fit, and the APN
+   wrapped to a second line in every column. Neutralizing the pane's zoom for
+   this box alone (0.8333 = 1/1.2, the same trick .repo-results uses) hands the
+   table the full 724px at an identical rendered width; the cost is that its
+   text renders at the nominal 14px instead of an effective 16.8px. */
+.sales-grid-wrap.sg-edit { zoom: 0.8333; }
 /* Fixed layout: the Description column is fixed-width and the Subject + each
    Comp column share the remaining space equally, so every data column is the
    same size. */
@@ -1396,6 +1404,10 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
   white-space: nowrap;
 }
 .sales-grid thead th:first-child { width: 172px; }
+/* With the pane's zoom neutralized the grid has 724px; 160px for the label
+   column leaves ~113px per data column, which is the width the dashed APN
+   needs unbroken. 172px would starve them back to 104px. */
+.sales-grid-wrap.sg-edit .sales-grid thead th:first-child { width: 160px; }
 .sales-grid thead th:last-child { border-right: 0; }
 .sales-grid td {
   padding: 4px 10px;
@@ -1499,11 +1511,23 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
 .sheet.sheet-sales .sales-grid { height: 100%; font-size: calc(13px * var(--sf, 1)); }
 .sheet.sheet-sales .sheet-h { font-size: calc(13px * var(--sf, 1)); padding-bottom: calc(3px * var(--sf, 1)); margin: 0 0 calc(7px * var(--sf, 1)); }
 .sheet.sheet-sales .sales-grid thead th { padding: calc(4px * var(--sf, 1)) calc(8px * var(--sf, 1)); font-size: calc(13px * var(--sf, 1)); }
+/* The shared 172px Description column is wider than this sheet needs. Narrowing
+   it hands ~8px to every data column at no cost: --sf stays 0.866 and the table
+   height stays 732px all the way down to 132px, because nothing in the grid
+   wraps at any of those widths. At 120px the row labels start wrapping, the
+   table grows, and --sf drops to 0.842 — so 136px is the widest safe value with
+   margin. Note this does NOT buy thumbnail size; see the thumb-row rule below. */
+.sheet.sheet-sales .sales-grid thead th:first-child { width: 136px; }
 .sheet.sheet-sales .sales-grid td { padding: calc(3px * var(--sf, 1)) calc(8px * var(--sf, 1)); font-size: calc(13px * var(--sf, 1)); }
 .sheet.sheet-sales .sales-grid td.row-label { font-size: calc(13px * var(--sf, 1)); }
 .sheet.sheet-sales .sales-grid tr.section-row td { padding: calc(3px * var(--sf, 1)) calc(8px * var(--sf, 1)); font-size: calc(12px * var(--sf, 1)); }
 /* Photo strip: the single biggest non-text consumer in the grid. 64px keeps the
-   listings identifiable without costing a fifth of the page. */
+   listings identifiable without costing a fifth of the page.
+   Thumbnail size is NOT tied to column width — it is tied to --sf, which
+   fitSalesGrid() binary-searches for vertical fit. Measured: 76px costs --sf
+   0.866 -> 0.842 and body text 11.3px -> 10.9px; 88px costs 0.823 and 10.7px.
+   Every pixel of thumbnail comes straight out of the printed body text, so the
+   constants stay put unless the page is re-balanced as a whole. */
 .sheet.sheet-sales .thumb-row td { padding: calc(3px * var(--sf, 1)) calc(4px * var(--sf, 1)); }
 .sheet.sheet-sales .thumb-row img { height: calc(64px * var(--sf, 1)); max-width: calc(110px * var(--sf, 1)); }
 .sheet.sheet-sales .grid-thumb-ph { height: calc(64px * var(--sf, 1)); max-width: calc(110px * var(--sf, 1)); font-size: calc(9px * var(--sf, 1)); }

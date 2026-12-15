@@ -2235,7 +2235,9 @@ function buildSalesGrid() {
     );
   }
   bodyRows.push(
-    row('Transfer Date', isTransfer && p.effectiveDate ? fmtDate(p.effectiveDate) : '', comps.map((c, i) => editCell(c, i, 'saleDate'))),
+    // mm/dd/yyyy, matching the date inputs in the comp columns and the report's
+    // own sales grid — the subject cell should not read differently from them.
+    row('Transfer Date', isTransfer && p.effectiveDate ? fmtDateMDY(p.effectiveDate) : '', comps.map((c, i) => editCell(c, i, 'saleDate'))),
     row('Cash Eq. Sale Price', '', comps.map((c, i) => editCell(c, i, 'price', true))),
     row('UNADJUSTED VALUE INDICATORS', null, [], { section: true }),
   );
