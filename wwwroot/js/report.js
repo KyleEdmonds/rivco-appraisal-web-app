@@ -9,7 +9,7 @@ import {
   fmtCurrency, fmtCurrencyRounded, fmtNumber, fmtPct, fmtAcresNum, titleCase, normalizeCity, fmtDate, fmtDateMDY, todayISO,
   generateReconciliationNarrative,
   resolveSubjectPhotoUrls, resolveCoverPhotoUrl, resolveCompPhotoUrls, photoImg,
-  computePortfolioAggregate, reportMode, effectiveAge,
+  computePortfolioAggregate, reportMode, effectiveAge, appealTypeLabel,
 } from './core.js';
 import { compositeParcelMap, compositeSalesMap, formatApn, salesDistancesMiles } from './mapimg.js';
 import { ensureAttachmentRendered, getCachedPages } from './attachments.js';
@@ -128,7 +128,7 @@ function isVacantLand(type) {
 
 function coverSheet(d, total) {
   const caseType = d.property.caseType || 'transfer';
-  if (caseType === 'appeal') return appealCover(d);
+  if (caseType === 'appeal') return appealCover(d, total);
   if (caseType === 'stipulation') return stipulationCover(d, total);
   if (caseType === 'general') return generalCover(d, total);
   return transferCover(d, total);
@@ -285,56 +285,88 @@ function generalCover(d, total) {
   );
 }
 
-// Appeal: Assessment Appeal cover — seal + county header, case number, values.
-function appealCover(d) {
+// Appeal cover: the same scaffolding as the transfer cover — centered address
+// banner, navy-headed facts boxes, parcel photo filling the rest of the page.
+// The appeal specifics (case number, hearing date, the four values) live in the
+// two boxes instead of the county-form layout.
+function appealCover(d, total) {
   const p = d.property;
   const c = d.cover;
-  const t = state.tenant || {};
-  const county = (t.countyName || 'Riverside County').toUpperCase();
-  const gfa = d.improvements.primary.grossFloorArea || 0;
-  const perSqft = (v) => (gfa > 0 && v > 0 ? `$${Math.round(v / gfa)}/sqft` : '');
-  const valueRow = (label, value) => el('div', { class: 'ap-kv' },
-    el('span', {}, label),
-    el('span', { class: 'ap-fill' }, fmtCurrency(value)),
-    el('span', { class: 'ap-psf' }, perSqft(value)),
+  const imp = d.improvements.primary;
+  const land = d.land;
+
+  const gfa = imp.grossFloorArea || 0;
+  const acres = land.acres || 0;
+  // Each value carries its unit rate in parentheses — $/SF when there's
+  // building area, $/Acre for vacant land.
+  const valueField = (label, amount) => {
+    let rate = '';
+    if (amount > 0 && gfa > 0) {
+      rate = ` ($${(amount / gfa).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/SF)`;
+    } else if (amount > 0 && acres > 0) {
+      rate = ` ($${Math.round(amount / acres).toLocaleString('en-US')}/Acre)`;
+    }
+    return covField(label, `${fmtCurrency(amount)}${rate}`);
+  };
+
+  const hasAddr = !!(p.address && String(p.address).trim());
+  const titleLine = hasAddr
+    ? [titleCase(p.address), p.zip].filter(Boolean).join(', ')
+    : (p.apn ? `APN ${formatApn(p.apn)}` : titleCase(imp.type) || 'Subject Property');
+  const metaLine = [
+    hasAddr ? normalizeCity(p.city) : '',
+    hasAddr && p.apn ? `APN ${formatApn(p.apn)}` : '',
+    imp.type,
+    p.taxYear ? `${p.taxYear} Tax Year` : '',
+    p.effectiveDate ? fmtDate(p.effectiveDate) : '',
+  ].filter(Boolean).join('   ·   ');
+  const banner = el('div', { class: 'cov-addr' },
+    el('div', { class: 'cov-addr-main' }, titleLine || '—'),
+    metaLine ? el('div', { class: 'cov-addr-meta' }, metaLine) : null,
   );
-  return el('div', { class: 'sheet cover' },
-    el('div', { class: 'cover-inner ap-inner' },
-      el('div', { class: 'ap-head' },
-        t.sealUrl ? el('img', { class: 'ap-seal', src: t.sealUrl, alt: 'Seal' }) : null,
-        el('div', { class: 'ap-county' },
-          el('div', {}, county),
-          el('div', {}, 'ASSESSOR-COUNTY CLERK-RECORDER'),
-          el('div', {}, 'ASSESSMENT APPEAL BOARD #1'),
-        ),
-      ),
-      el('div', { class: 'ap-center' },
-        el('div', { class: 'ap-line' }, `HEARING DATE: ${fmtDate(c.hearingDate)}`),
-        el('div', { class: 'ap-line ap-case-label' }, 'ASSESSMENT APPEAL CASE NUMBER(S):'),
-        el('div', { class: 'ap-case-num' }, c.caseNumber || ''),
-      ),
-      el('div', { class: 'ap-rows' },
-        el('div', { class: 'ap-kv' },
-          el('span', {}, 'APPLICANT:'),
-          el('span', { class: 'ap-fill' }, c.applicant || ''),
-        ),
-        el('div', { class: 'ap-kv' },
-          el('span', {}, 'AGENT:'),
-          el('span', { class: 'ap-fill' }, c.agent || ''),
-        ),
-      ),
-      el('div', { class: 'ap-values' },
-        valueRow('CURRENT ROLL VALUE:', c.currentRollValue),
-        valueRow("APPLICANT'S OPINION OF VALUE:", c.applicantOpinionValue),
-        valueRow("ASSESSOR'S OPINION OF VALUE:", c.assessorOpinionValue),
-      ),
-      el('div', { class: 'ap-presented' },
-        el('div', {}, `PRESENTED BY: ${c.presentedBy || p.appraiser || ''}`),
-        el('div', {}, (p.section || t.officeName || '').toUpperCase()),
-        el('div', {}, `${county} ASSESSOR-CLERK-RECORDER`),
-        el('div', {}, `${county}, CALIFORNIA`),
-      ),
+
+  const caseField = covField('Case Number', c.caseNumber);
+  caseField.classList.add('cov-field-nowrap');
+  // One box, two grids: the case administration fields over the four values.
+  // Appraiser notes are not repeated here — the narrative and subject sheets
+  // carry them, and a second box would push the cover onto a second page.
+  const caseBox = covBox('Appeal Case & Values', el('div', {},
+    el('div', { class: 'cov-facts' },
+      covField('Hearing Date', fmtDate(c.hearingDate)),
+      caseField,
+      covField('Appeal Type', appealTypeLabel(p.appealType)),
+      covField('Tax Year', p.taxYear),
+      covField('Appraiser ID', p.appraiserId),
+      covField('Applicant', c.applicant),
+      covField('Agent', c.agent),
+      covField('Presented By', c.presentedBy || p.appraiser),
+      covField('Section', p.section),
     ),
+    el('div', { class: 'cov-facts cov-facts-4 cov-facts-values' },
+      valueField('Current Roll Value', c.currentRollValue),
+      valueField("Applicant's Opinion of Value", c.applicantOpinionValue),
+      valueField("Assessor's Opinion of Value", c.assessorOpinionValue),
+      valueField('Concluded Value', concludedValue(d)),
+    ),
+  ));
+
+  const subjUrl = resolveCoverPhotoUrl(d);
+  const photo = el('div', { class: `cov-photo${subjUrl ? '' : ' cov-photo-empty'}` },
+    el('div', { class: 'cov-photo-cap' }, 'Parcel Satellite Image'),
+    subjUrl
+      ? photoImg(subjUrl, 'Parcel satellite image')
+      : el('div', { class: 'cov-photo-ph' }, 'No image'),
+  );
+
+  return sheet(1, total,
+    el('div', { class: 'cover-inner cov-inner cov-inner-tf cov-inner-ap' },
+      el('div', { class: 'cov-title' }, reportTitle(d)),
+      banner,
+      caseBox,
+      photo,
+    ),
+    'sheet-cover',
+    true,
   );
 }
 

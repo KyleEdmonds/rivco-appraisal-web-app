@@ -262,6 +262,31 @@ test('report appeal: overview + narrative sheets follow the cover', () => {
   }
 });
 
+test('report appeal: the cover is built on the transfer cover scaffolding', () => {
+  const d = mkAppeal({});
+  d.property.appealType = 'proposition8';
+  d.cover.caseNumber = '25-03890';
+  d.cover.hearingDate = '2026-08-12';
+  d.cover.applicant = 'USPF RAILROAD LP';
+  state.data = d;
+  renderReport();
+  const cover = sectionOf([...root.children].filter((c) => c._cls.includes('sheet-scale')), 'cover');
+  // The transfer cover's scaffolding: masthead (from sheet()), the centered
+  // title, the address banner, the facts box, and the parcel photo.
+  const hasClass = (cls) => [...cover.walk()].some((n) => n.nodeType === 1 && n._cls.split(/\s+/).includes(cls));
+  for (const cls of ['sheet-masthead', 'cov-title', 'cov-addr', 'cov-box', 'cov-photo']) {
+    assert.ok(hasClass(cls), `cover carries .${cls}`);
+  }
+  const text = textOf(cover);
+  assert.ok(text.includes('Property Appeal Valuation Report'), 'report title');
+  assert.ok(text.includes('Proposition 8'), 'appeal type named on the cover');
+  assert.ok(text.includes('25-03890'), 'case number');
+  assert.ok(text.includes('USPF RAILROAD LP'), 'applicant');
+  for (const v of ['20,000,000', '14,000,000', '16,000,000', '15,700,000']) {
+    assert.ok(text.includes(`$${v}`), `value ${v}`);
+  }
+});
+
 test('report appeal: overview value table carries all four values', () => {
   const d = mkAppeal({});
   state.data = d;

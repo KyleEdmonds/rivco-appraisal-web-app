@@ -1951,7 +1951,17 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
    money figures, and notes are uniform; only the notes row is smaller
    (13px) for its full-width prose. Labels use the base 10px. */
 .cov-facts { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px 14px; }
+/* Four values across — the appeal cover's value row. */
+.cov-facts-4 { grid-template-columns: repeat(4, 1fr); }
+/* A second grid inside the same box, separated by a hairline rule. */
+.cov-facts-values { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+/* The appeal cover carries one more grid row than the transfer cover, so its
+   column gaps are tightened to keep the sheet on a single letter page. */
+.cov-inner-ap { gap: 12px; }
 .cov-facts .cov-k { white-space: nowrap; }
+/* The narrower value columns let the long opinion labels wrap instead of
+   colliding across the gap. */
+.cov-facts-4 .cov-k { white-space: normal; }
 .cov-facts .cov-field-nowrap .cov-v { white-space: nowrap; }
 .cov-field-full { grid-column: 1 / -1; }
 .cov-facts .cov-field-full .cov-v { font-size: 13px; font-weight: 600; line-height: 1.5; color: #475569; white-space: pre-wrap; }
@@ -2017,22 +2027,6 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
 /* Packet chrome overlays (pointer-events: none so pan/zoom passes through). */
 .comp-map-north { position: absolute; top: 10px; right: 10px; z-index: 500; pointer-events: none; background: rgba(255, 255, 255, 0.92); border: 1.5px solid #0f172a; border-radius: 4px; padding: 4px 8px; font: 700 12px 'Inter', 'Segoe UI', system-ui, sans-serif; color: #0f172a; }
 .img-cap { color: var(--muted-2); font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; }
-
-/* appeal cover */
-.ap-head { display: flex; gap: 28px; align-items: flex-start; }
-.ap-seal { width: 120px; flex: 0 0 auto; }
-.ap-county { flex: 1; text-align: center; font-size: 15px; font-weight: 700; line-height: 1.7; letter-spacing: 0.02em; }
-.ap-center { text-align: center; margin-top: 44px; }
-.ap-line { font-size: 13px; font-weight: 700; letter-spacing: 0.03em; }
-.ap-case-label { margin-top: 28px; }
-.ap-case-num { font-size: 30px; font-weight: 800; margin-top: 10px; letter-spacing: 0.04em; }
-.ap-rows { margin: 44px auto 0; width: 72%; display: flex; flex-direction: column; gap: 14px; }
-.ap-kv { display: flex; align-items: baseline; gap: 10px; font-size: 12.5px; font-weight: 700; }
-.ap-kv .ap-fill { border-bottom: 1px solid #0f172a; flex: 1; font-weight: 600; padding: 0 6px; min-height: 18px; }
-.ap-values { margin: 30px auto 0; width: 82%; display: flex; flex-direction: column; gap: 14px; }
-.ap-values .ap-kv { font-size: 12px; }
-.ap-psf { flex: 0 0 90px; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
-.ap-presented { margin-top: auto; text-align: center; font-size: 11px; font-weight: 600; line-height: 1.8; letter-spacing: 0.02em; }
 
 /* stipulation cover */
 .st-inner { padding: 28px 40px; }
@@ -2403,6 +2397,10 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
      fitSheets(), so nothing is clipped here). */
   .sheet.sheet-fixed { height: 11in !important; }
   .sheet.sheet-sales { height: 11in !important; }
+  /* The covers are pinned to exactly one page on screen (.sheet-cover), so the
+     photo's flex: 1 absorbs the slack. Pin them the same way in print, or the
+     column resolves to content height and a taller cover spills to page 2. */
+  .sheet.sheet-cover { height: 11in !important; }
   /* The body clips on screen (fixed 1056px sheet); in print let it grow so
      tall content isn't cut off at the bottom of the page. */
   .sheet-body { overflow: visible !important; }

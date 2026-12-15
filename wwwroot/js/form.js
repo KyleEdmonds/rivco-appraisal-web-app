@@ -7,7 +7,7 @@ import {
   fmtCurrency, fmtCurrencyRounded, fmtNumber, fmtPct, fmtAcresNum, fmtDate, fmtDateMDY, normalizeCity, titleCase, api,
   getLocalComps, clearLocalComps, importLocalComps, scheduleAutosave,
   resolveCoverPhotoUrl, resolvePhotoUrl, resolveCompPhotoUrl, staticMapUrl, photoImg, rankCompsBySimilarity, defaultLocationAdjustment, locationAdjAfterCityChange,
-  AUTOPOPULATE,
+  AUTOPOPULATE, APPEAL_TYPES,
   isPortfolio, selectParcel, addParcel, removeParcel, computePortfolioAggregate,
   setCustomMapView, clearCustomMapView, effectiveAge,
 } from './core.js';
@@ -2487,13 +2487,6 @@ function coverSetupBar(caseSeg) {
     ),
   );
 }
-
-// Which kind of appeal, named in the narrative's opening sentence.
-const APPEAL_TYPES = [
-  ['proposition8', 'Proposition 8'],
-  ['baseYear', 'Base Year'],
-  ['supplemental', 'Supplemental'],
-];
 
 function appealTypeSeg(d) {
   const cur = d.property.appealType || '';

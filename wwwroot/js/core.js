@@ -605,6 +605,19 @@ export function generateReconciliationNarrative(p) {
 
 // --- model -------------------------------------------------------------------
 
+// Which kind of appeal. Shared by the Cover form (the selector) and the report
+// (the cover facts and the narrative's opening sentence).
+export const APPEAL_TYPES = [
+  ['proposition8', 'Proposition 8'],
+  ['baseYear', 'Base Year'],
+  ['supplemental', 'Supplemental'],
+];
+
+export function appealTypeLabel(value) {
+  const hit = APPEAL_TYPES.find(([v]) => v === value);
+  return hit ? hit[1] : '';
+}
+
 export function createEmptyParcel(apn) {
   return {
     property: {
