@@ -1540,12 +1540,31 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
 .sheet.sheet-sales .thumb-row td { padding: calc(3px * var(--sf, 1)) calc(4px * var(--sf, 1)); }
 .sheet.sheet-sales .thumb-row img { height: calc(64px * var(--sf, 1)); max-width: calc(110px * var(--sf, 1)); }
 .sheet.sheet-sales .grid-thumb-ph { height: calc(64px * var(--sf, 1)); max-width: calc(110px * var(--sf, 1)); font-size: calc(9px * var(--sf, 1)); }
+/* The prose below the grid is deliberately NOT scaled by --sf. That factor
+   exists to fit the *grid* to the page; the prose was inheriting it on top of
+   bases that were already trimmed for density, so at a typical --sf of 0.82 the
+   conclusion rendered at 9.4px and the remarks at 8.2px — both smaller than the
+   10.6px table text they sit under, and unreadable in print.
+
+   Only the font sizes are lifted out; the padding and margins stay on --sf, so
+   the boxes self-tighten as the grid claims space. Unscaling the padding too
+   costs the grid 12% instead of 3.7%, because the tightened boxes give the room
+   back. The sizes below are a ceiling, not a starting point: measured with a
+   remarks block present, the conclusion holds 4 lines at 11.5px and breaks to 5
+   at 12px, and that extra line is what pushes the grid's printed height past
+   the wrap — the wrap is overflow:hidden, so a fifth line silently costs the
+   last comparable's bottom edge in the PDF. 11.5px/11px clip nothing; 12px and
+   up clip ~10-15px of the final row. The remarks block alone has headroom to
+   11.5px, but it stays at the 11px the rest of the app gives .notes.
+
+   Cost to the grid, measured: 10.65 -> 10.4px, and only when remarks are
+   present. All 33 rows stay inside the wrap on screen and in print. */
 .sheet.sheet-sales .sales-correlated { padding: calc(6px * var(--sf, 1)) calc(12px * var(--sf, 1)); margin-top: calc(7px * var(--sf, 1)); }
-.sheet.sheet-sales .sales-correlated .sc-left { font-size: calc(15px * var(--sf, 1)); }
-.sheet.sheet-sales .sales-correlated .sc-right { font-size: calc(19px * var(--sf, 1)); }
-.sheet.sheet-sales .sales-correlated .sc-right .sc-exact { font-size: calc(11px * var(--sf, 1)); }
-.sheet.sheet-sales .sales-narrative { margin-top: calc(7px * var(--sf, 1)); padding: calc(6px * var(--sf, 1)) calc(12px * var(--sf, 1)); font-size: calc(11.5px * var(--sf, 1)); line-height: 1.4; }
-.sheet.sheet-sales .notes { margin-top: calc(6px * var(--sf, 1)); font-size: calc(10px * var(--sf, 1)); line-height: 1.4; }
+.sheet.sheet-sales .sales-correlated .sc-left { font-size: 15px; }
+.sheet.sheet-sales .sales-correlated .sc-right { font-size: 19px; }
+.sheet.sheet-sales .sales-correlated .sc-right .sc-exact { font-size: 11px; }
+.sheet.sheet-sales .sales-narrative { margin-top: calc(7px * var(--sf, 1)); padding: calc(6px * var(--sf, 1)) calc(12px * var(--sf, 1)); font-size: 11.5px; line-height: 1.4; }
+.sheet.sheet-sales .notes { margin-top: calc(6px * var(--sf, 1)); font-size: 11px; line-height: 1.4; }
 
 /* comp sub-tabs */
 .comp-subtabs { display: flex; border-bottom: 1px solid var(--border-soft); overflow-x: auto; overflow-y: visible; }
