@@ -979,6 +979,13 @@ export const api = {
   saveTenant: (data) => req('/api/tenant', json(data)),
   parcelSearch: (q) => req('/api/parcel-search?q=' + encodeURIComponent(q)),
   getParcelData: (apn) => req('/api/parcel-data/' + encodeURIComponent(apn)),
+  // CoStar export -> raw rows. Parsed server-side (Rule2.ReadFile) so the
+  // browser needs no spreadsheet library.
+  parseCostarFile: (file) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return req('/api/costar/parse', { method: 'POST', body: fd });
+  },
 };
 
 // --- state -------------------------------------------------------------------
@@ -1466,6 +1473,265 @@ function csvRowToComp(header, row) {
     rec[f] = Number.isFinite(n) ? n : 0;
   }
   return rec;
+}
+
+// --- CoStar import ------------------------------------------------------------
+// CoStar exports arrive as a spreadsheet. /api/costar/parse hands back the raw
+// rows (one object per row, keyed by the export's own header names); these pure
+// functions turn them into comp records and compare them against the county
+// parcel record. Pure and exported so test/costar.test.js can exercise them
+// without a DOM.
+//
+// The header alias lists below are deliberately loose: CoStar renames columns
+// between report types and versions, and an unrecognized column simply stays
+// blank rather than failing the import.
+
+const SF_PER_ACRE = 43560;
+
+// Excel stores dates as days since 1899-12-30. Rule2.ReadXlsx returns cell
+// values verbatim and does not apply number formats, so a date-formatted cell
+// reaches us as a serial number rather than text.
+const EXCEL_EPOCH_UTC = Date.UTC(1899, 11, 30);
+const EXCEL_MAX_SERIAL = 1095788; // 9999-12-31
+
+export function excelSerialToIso(serial) {
+  const n = Number(serial);
+  if (!Number.isFinite(n) || n < 1 || n > EXCEL_MAX_SERIAL) return '';
+  return new Date(EXCEL_EPOCH_UTC + Math.round(n) * 86400000).toISOString().slice(0, 10);
+}
+
+// Any date shape a CoStar export uses -> ISO (YYYY-MM-DD), or '' if unparseable.
+export function normalizeSaleDate(v) {
+  const s = String(v ?? '').trim();
+  if (!s) return '';
+  if (/^\d{4,6}(\.\d+)?$/.test(s)) {
+    const iso = excelSerialToIso(s);
+    if (iso) return iso;
+  }
+  let m = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);
+  if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+  m = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})/);
+  if (m) {
+    let y = m[3];
+    if (y.length === 2) y = (Number(y) > 50 ? '19' : '20') + y;
+    return `${y}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`;
+  }
+  return '';
+}
+
+// "$1,250,000" / "12,400 SF" / "4.35 ac" / "(1,200)" -> number. Accounting
+// parentheses are treated as negative.
+export function parseNum(v) {
+  if (v == null) return 0;
+  if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
+  const s = String(v).trim();
+  if (!s) return 0;
+  const neg = /^\(.*\)$/.test(s);
+  const n = parseFloat(s.replace(/[^0-9.]/g, ''));
+  if (!Number.isFinite(n)) return 0;
+  return neg ? -n : n;
+}
+
+// Header text -> a comparable token. "Building Size (SF)" and "building  size"
+// both reduce to "building size".
+function normHeader(h) {
+  return String(h ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+// Normalized CoStar header -> comp field. Keys are the fields we can compare
+// against the county record; landArea is square feet and landAcres is acres,
+// resolved to one value at parse time.
+const COSTAR_FIELD_MAP = {
+  apn: ['apn', 'apn number', 'apn no', 'parcel number', 'parcel no', 'parcel id', 'parcel', 'assessor parcel number', 'assessor apn', 'pin', 'parcel number apn'],
+  address: ['address', 'street address', 'property address', 'location address', 'site address', 'street', 'location'],
+  city: ['city', 'town'],
+  saleDate: ['sale date', 'date of sale', 'sale date recorded', 'transfer date', 'recordation date', 'closed date', 'sold date', 'date sold'],
+  price: ['sale price', 'price', 'sales price', 'purchase price', 'consideration', 'sale amount', 'sale price usd'],
+  buildingArea: ['building size', 'building area', 'building sf', 'gross building area', 'gba', 'gross floor area', 'gfa', 'rsa', 'rentable square feet', 'building size sf', 'improvement size', 'total building area'],
+  landArea: ['lot size', 'land size', 'land area', 'lot area', 'site size', 'lot sf', 'land sf', 'site sqft', 'lot sq ft', 'land square feet', 'lot size sf'],
+  landAcres: ['lot size acres', 'land size acres', 'lot acres', 'land acres', 'acres', 'lot size ac', 'land area acres'],
+  yearBuilt: ['year built', 'yr built', 'construction year', 'effective year built', 'year'],
+  quality: ['quality', 'construction quality', 'build quality'],
+  condition: ['condition', 'property condition'],
+  zoning: ['zoning', 'zone'],
+  propertyType: ['property type', 'type', 'property subtype', 'subtype', 'property use', 'usage'],
+};
+
+// Build a normalized-header -> field index for one export, recording which
+// columns were recognized so the UI can report an unmapped export honestly.
+function costarHeaderIndex(rows) {
+  const seen = new Set();
+  for (const r of rows) for (const k of Object.keys(r || {})) seen.add(k);
+  const byField = new Map();   // field -> header (first match wins)
+  const matched = new Set();
+  for (const header of seen) {
+    const nh = normHeader(header);
+    if (!nh) continue;
+    for (const [field, aliases] of Object.entries(COSTAR_FIELD_MAP)) {
+      if (byField.has(field)) continue;
+      if (aliases.includes(nh)) { byField.set(field, header); matched.add(header); break; }
+    }
+  }
+  return { byField, matched, all: [...seen] };
+}
+
+// One export row -> a comp-shaped record. Returns null when the row carries
+// neither an APN nor an address (nothing to match a parcel against).
+function costarRowToRecord(row, byField) {
+  const get = (field) => {
+    const h = byField.get(field);
+    return h === undefined ? '' : String(row[h] ?? '').trim();
+  };
+  const apn = get('apn');
+  const address = get('address');
+  if (!apn && !address) return null;
+
+  // Land: an explicit acres column wins; otherwise a square-feet column is
+  // converted. The comp's landArea is always acres.
+  let landAcres = parseNum(get('landAcres'));
+  if (!landAcres) {
+    const sf = parseNum(get('landArea'));
+    if (sf > 0) landAcres = sf / SF_PER_ACRE;
+  }
+
+  return {
+    apn,
+    address,
+    city: get('city'),
+    saleDate: normalizeSaleDate(get('saleDate')),
+    price: parseNum(get('price')),
+    buildingArea: parseNum(get('buildingArea')),
+    landArea: landAcres,
+    yearBuilt: parseNum(get('yearBuilt')),
+    quality: get('quality'),
+    condition: get('condition'),
+    zoning: get('zoning'),
+    propertyType: get('propertyType'),
+  };
+}
+
+// Raw export rows -> { records, matchedHeaders, unmatchedHeaders }.
+export function parseCostarRows(rows) {
+  const list = Array.isArray(rows) ? rows.filter((r) => r && typeof r === 'object') : [];
+  if (list.length === 0) return { records: [], matchedHeaders: [], unmatchedHeaders: [] };
+  const { byField, matched, all } = costarHeaderIndex(list);
+  const records = [];
+  for (const row of list) {
+    const rec = costarRowToRecord(row, byField);
+    if (rec) records.push(rec);
+  }
+  return {
+    records,
+    matchedHeaders: [...matched],
+    unmatchedHeaders: all.filter((h) => !matched.has(h)),
+  };
+}
+
+// County parcel record -> the same field shape, so the two can be diffed
+// like-for-like. Mirrors the mapping applyParcelFields() uses for the subject.
+export function parcelToCompFields(p) {
+  if (!p || typeof p !== 'object') return null;
+  const buildings = Array.isArray(p.imprv) ? p.imprv : [];
+  let totalSf = 0;
+  for (const bld of buildings) {
+    for (const det of bld.details || []) {
+      if (det.label === 'Actual Area sqft') totalSf += parseNum(det.value);
+    }
+  }
+  const det0 = (buildings[0] && buildings[0].details) || [];
+  const get0 = (label) => {
+    const x = det0.find((d) => d.label === label);
+    return x ? String(x.value ?? '').trim() : '';
+  };
+  const district = String(p.District || '').trim();
+  const acres = parseNum(p.acreage);
+  const sqft = parseNum(p.SquareFeet);
+  const lastSale = Array.isArray(p.sales) && p.sales.length ? p.sales[0] : null;
+  return {
+    apn: String(p.Account ?? '').trim(),
+    address: String(p.address ?? '').trim(),
+    city: district ? normalizeCity(district.split(' ').slice(1).join(' ')) : '',
+    saleDate: lastSale ? normalizeSaleDate(lastSale.saledate) : '',
+    price: lastSale ? parseNum(lastSale.SalePrice) : 0,
+    buildingArea: totalSf,
+    landArea: acres > 0 ? acres : (sqft > 0 ? sqft / SF_PER_ACRE : 0),
+    yearBuilt: parseNum(get0('Year Built') || get0('Effective Year Built')),
+    quality: get0('Quality'),
+    condition: get0('Cond'),
+    zoning: String(p.Zoning ?? '').trim(),
+    propertyType: String(p.class_code ?? '').trim(),
+  };
+}
+
+// Fields the review dialog offers a source choice for — i.e. the fields BOTH
+// sources can supply. Zoning is deliberately absent: the county parcel record
+// carries no Zoning key, so there is never a choice to make and CoStar's value
+// simply passes through.
+const COMPARE_FIELDS = [
+  ['apn', 'APN'],
+  ['address', 'Address'],
+  ['city', 'City'],
+  ['saleDate', 'Sale Date'],
+  ['price', 'Sale Price'],
+  ['buildingArea', 'Building SF'],
+  ['landArea', 'Land (Acres)'],
+  ['yearBuilt', 'Year Built'],
+  ['quality', 'Quality'],
+  ['condition', 'Condition'],
+  ['propertyType', 'Property Type'],
+];
+
+// Tolerances: small differences are noise (rounding, unit conventions), not a
+// real disagreement worth making the appraiser adjudicate.
+const NUM_TOLERANCE = { price: 0.005, buildingArea: 0.02, landArea: 0.02, yearBuilt: 0 };
+
+function fieldsAgree(field, a, b) {
+  const tol = NUM_TOLERANCE[field];
+  if (tol !== undefined) {
+    const x = Number(a) || 0, y = Number(b) || 0;
+    if (x === 0 && y === 0) return true;
+    if (Math.max(Math.abs(x), Math.abs(y)) === 0) return false;
+    return Math.abs(x - y) / Math.max(Math.abs(x), Math.abs(y)) <= tol;
+  }
+  const norm = (v) => String(v ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+  if (field === 'address') return norm(a).replace(/[^a-z0-9]/g, '') === norm(b).replace(/[^a-z0-9]/g, '');
+  return norm(a) === norm(b);
+}
+
+// Compare a CoStar record against the county parcel record. Returns one entry
+// per field with both values, whether they agree, and which source the dialog
+// should default to (CoStar — the appraiser chose to import it).
+export function diffCostarVsParcel(costar, parcel) {
+  const county = parcelToCompFields(parcel);
+  if (!county) return { county: null, fields: [] };
+  const fields = COMPARE_FIELDS.map(([key, label]) => {
+    const cVal = costar?.[key] ?? '';
+    const pVal = county[key] ?? '';
+    const blank = (v) => v === '' || v === 0 || v === null || v === undefined;
+    return {
+      field: key,
+      label,
+      costar: cVal,
+      county: pVal,
+      // A field only counts as a disagreement when BOTH sources have a value;
+      // a blank is a gap to fill, not a conflict.
+      conflict: !blank(cVal) && !blank(pVal) && !fieldsAgree(key, cVal, pVal),
+      missing: blank(cVal) && !blank(pVal),
+      agree: fieldsAgree(key, cVal, pVal),
+    };
+  });
+  return { county, fields };
+}
+
+// Apply the appraiser's source choices on top of a CoStar record: `choices`
+// maps field -> 'costar' | 'county'. Returns a new record; the inputs are not
+// mutated.
+export function resolveCostarSources(costar, county, choices) {
+  const out = { ...costar };
+  for (const [key] of COMPARE_FIELDS) {
+    if ((choices?.[key] ?? 'costar') === 'county' && county) out[key] = county[key];
+  }
+  return out;
 }
 
 // Parse CSV text and merge into the machine-local comp store.

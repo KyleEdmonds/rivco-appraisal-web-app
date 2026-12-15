@@ -71,6 +71,7 @@ form input → state.data (JS) → scheduleAutosave() → IndexedDB (local crash
 | `AppraisalWeb.csproj` | .NET 10 web project (excludes `storage/`, `output/` from the build) |
 | `Program.cs` | Backend entry point: minimal API routes + SQLite document store + parcel index |
 | `Rule2.cs` | Rule 2 (Full Cash Value) transfer-screening batch + its API routes (`RivCo.Rule2`) |
+| `Costar.cs` | CoStar comp-export upload endpoint (`/api/costar/parse`) — parses server-side with `Rule2.ReadFile`, so the browser needs no spreadsheet library |
 | `Models/` | Typed C# data structures (`RivCo.Models`) — Property, Appraisal, Comp, Tenant |
 | `start.bat` | Launcher (`dotnet run` + open browser) |
 | `wwwroot/index.html` | SPA shell (boot-error boundary + module entry) |
@@ -84,7 +85,7 @@ form input → state.data (JS) → scheduleAutosave() → IndexedDB (local crash
 | `wwwroot/lib/leaflet/` | Vendored Leaflet |
 | `wwwroot/lib/pdfjs/` | Vendored pdf.js (ESM) — rasterizes attachment PDF pages into report sheets |
 | `wwwroot/img/` | County seal assets |
-| `test/` | `core.test.js`, `contract.test.js`, `mapimg.test.js` (`node --test`), `render-check.mjs` |
+| `test/` | `core.test.js`, `contract.test.js`, `mapimg.test.js`, `costar.test.js` (`node --test`), `render-check.mjs` |
 | `data/appraisal.db` | SQLite database (created at first run; not in repo) |
 | `input/` | County source files (parcel index, transfer lists, work-queue files) |
 | `output/` | Derived transfer files for the Rule 2 batch |
@@ -137,6 +138,8 @@ A permanent sale comp — the snapshot of a finalized appraisal's subject (or a 
 | `transfer_comps` | Rule 2 batch only | read-only (no delete endpoint) |
 | local CSV comps | browser localStorage | machine-local |
 
+The **CoStar import** (Sales tab → "CoStar Comp") writes into the same machine-local store: an uploaded CoStar spreadsheet export is parsed server-side (`/api/costar/parse` → `Rule2.ReadFile`, so `.xlsx` and `.csv` both work and no spreadsheet library ships to the browser), mapped onto comp fields in `core.js parseCostarRows`, then matched against the county parcel index by APN (falling back to an address search). The review dialog shows both sources side by side per field and lets the appraiser pick a winner — per field, or wholesale with "Use all CoStar" / "Use all County". A disagreement between two populated values is a conflict; a blank CoStar value is a gap, not a conflict. Confirmed comps are added to the sales grid **and** mirrored into the local store (deduped on APN + sale date).
+
 ### Photo references (`PhotoRef`)
 
 `{ source: "gis" | "upload" | "map" | "none", file?: string, dataUrl?: string }`. Photos are references, never base64 blobs. Resolution (JS `resolvePhotoUrl`): `gis` → `gis:{apn}` marker, composited in the browser by `mapimg.js` (parcel geometry + Esri imagery); `upload` → `/api/parcel-photos/{apn}/{file}`; `none`/absent → no image. Uploaded photos live under `storage/parcel_photos/{apn}/`.
@@ -188,6 +191,7 @@ All routes are registered in `Program.cs` except the Rule 2 / transfer-comp / wo
 | `GET /api/permanent-comps` | Permanent comp repository |
 | `GET /api/transfer-comps` | Rule 2 transfer comps (read-only store) |
 | `GET /api/transfer-comps/search?q=` | Search transfer comps (backs the top-bar APN search) |
+| `POST /api/costar/parse` | Upload a CoStar comp export (`.xlsx` / `.csv`) — multipart; returns `{ name, rows }` with cell values verbatim. The header → comp-field mapping lives in `core.js parseCostarRows` so it can be tuned without a rebuild |
 | `GET /api/tenant` · `PUT /api/tenant` | County branding config |
 | `GET /api/parcel-data/{apn}` | Parcel record + geometry from the county index |
 | `GET /api/parcel-search?q=` | APN/address search (appraisals + parcel index) |
@@ -241,7 +245,7 @@ Columns whose name contains "Date" are normalized to ISO (Excel serials and `M/d
 - **Top bar** (`#topbar`): county seal, office name, date fields, APN search, case-type selector, headline value + actions.
 - **Landing / list view**: appraisal table (APN, address, city, report date, final value) + work-queue cards (Transfer / Appeal).
 - **Split-pane workspace**: multi-parcel tabs (left) · 8-tab appraisal form (center) · live report preview (right, drag-resizable). Each tab is a saved appraisal (or the current unsaved one); switching/closing a dirty tab saves it first, so no data is lost.
-- **8-tab form**: Cover → Subject → Sales Comparison (grid + repository + final value + remarks) → Comps (per-comp detail forms) → Income → Reconciliation → Cost → Attachments. The Cost tab is hidden until "Include Cost Approach" is checked; the Attachments tab (upload / reorder / rename / remove supporting PDFs) is always visible. Selected comps are pinned in the repository table **in comp-number order** with a live "Comp N" badge and ▲/▼ controls that swap a comp with its neighbor (the `comparables` array order *is* the comp number, so reordering renumbers the grid columns, sub-tabs, map pins, and Locations rows together). The **sales grid** shows a thumbnail row after the Parcel # row, displaying each parcel's **first image from its respective report page** (subject = subject sheet, comps = detail sheets).
+- **8-tab form**: Cover → Subject → Sales Comparison (grid + repository + final value + remarks) → Comps (per-comp detail forms) → Income → Reconciliation → Cost → Attachments. The Cost tab is hidden until "Include Cost Approach" is checked; the Attachments tab (upload / reorder / rename / remove supporting PDFs) is always visible. Selected comps are pinned in the repository table **in comp-number order** with a live "Comp N" badge and ▲/▼ controls that swap a comp with its neighbor (the `comparables` array order *is* the comp number, so reordering renumbers the grid columns, sub-tabs, map pins, and Locations rows together). The **sales grid** shows a thumbnail row after the Parcel # row, displaying each parcel's **first image from its respective report page** (subject = subject sheet, comps = detail sheets). The repository toolbar also carries **"CoStar Comp"**: upload a CoStar export, review each comp against the county parcel record field by field, and pick which source wins.
 - **PIN page**: per-parcel characteristics, interactive Leaflet satellite map with the parcel outline, transfer/tax history, past in-app valuations.
 - **Report preview**: print-ready 8.5×11" sheets (cover → subject → sales → cost → income + reconciliation), zoom + fit, `window.print()` export (no jsPDF).
 - **Comp map** (report): live, pan/zoomable Leaflet map of the subject + comps — Google roadmap tiles (`lyrs=m`, no key — Google's raw tile endpoint, distinct from the keyed Static Maps proxy the canvas fallback uses) with the canvas composite as the offline fallback; numbered pins — the subject is a larger red "S" pin and comps are full ROYGBIV pins numbered 1..N (red/orange/yellow/green/blue/indigo/violet, cycling past 6; the numbers match their Locations-table columns below the map), so the label is baked into each marker and labels can never overlap; north arrow, scale bar. The **Locations** section below the map is a navy-header box (matching the cover/subject sheets) with a **transposed table — one column per parcel** (Subject first, then Comparable 1..N, same left→right order as the sales grid): each column is a compact card with the parcel's **first image from its respective report page** (subject = subject sheet, comps = detail sheets) on top and the Parcel # / Address rows beneath, plus a leading label column (Photo / Parcel # / Address / **Distance from Subject**) and a **Distance from Subject** row — each comp's great-circle distance from the subject in miles, computed from the same resolved anchors the map pins use (ring centroid, else geocoded point) and filled asynchronously (session-cached, em dash until resolved), so each parcel reads as a single unit next to the numbered map pins above it (and the fixed card height keeps the map sheet on one page at any comp count). Coincident markers (a comp that geocodes onto the subject) are spread apart by a zoom-aware offset so the pins never stack. Comp locations resolve through the `/api/geocode` proxy (Google) with a **keyless ArcGIS World Geocoder fallback** (`findAddressCandidates`, CA bounding-box + match-score gated), so out-of-county / address-only comps still plot even when the Google key is referer-restricted.

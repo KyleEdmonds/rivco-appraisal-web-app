@@ -724,6 +724,11 @@ app.MapGet("/api/geocode", async (HttpContext ctx) =>
 Rule2.Map(app, Open, app.Environment.ContentRootPath);
 
 // ---------------------------------------------------------------------------
+// CoStar comp import (uploaded spreadsheet -> raw rows). See Costar.cs.
+// ---------------------------------------------------------------------------
+Costar.Map(app);
+
+// ---------------------------------------------------------------------------
 // Static files (the vanilla JS frontend)
 // ---------------------------------------------------------------------------
 // no-store: this is a local dev tool — never let the browser cache the

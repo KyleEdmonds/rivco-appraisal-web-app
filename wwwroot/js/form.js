@@ -5,7 +5,8 @@
 import {
   el, toast, state, markDirty, computeAppraisal, hasCostData, hasIncomeData,
   fmtCurrency, fmtCurrencyRounded, fmtNumber, fmtPct, fmtAcresNum, fmtDate, fmtDateMDY, normalizeCity, titleCase, api,
-  getLocalComps, clearLocalComps, importLocalComps, scheduleAutosave,
+  getLocalComps, setLocalComps, clearLocalComps, importLocalComps, scheduleAutosave,
+  parseCostarRows, diffCostarVsParcel, resolveCostarSources,
   resolveCoverPhotoUrl, resolvePhotoUrl, resolveCompPhotoUrl, staticMapUrl, photoImg, rankCompsBySimilarity, defaultLocationAdjustment, locationAdjAfterCityChange,
   AUTOPOPULATE, APPEAL_TYPES,
   isPortfolio, selectParcel, addParcel, removeParcel, computePortfolioAggregate,
@@ -1391,6 +1392,212 @@ function onClearLocalComps() {
   loadRepo();
 }
 
+// --- CoStar import -----------------------------------------------------------
+// The appraiser exports comps from CoStar as a spreadsheet and uploads it here.
+// The server hands back raw rows (Costar.cs); core.js maps the headers onto
+// comp fields. Each row is then matched against the county parcel index and the
+// two sources are shown side by side so the appraiser picks which one wins —
+// per field, or wholesale.
+
+// Find the county record for a CoStar row: APN is exact when present, otherwise
+// fall back to an address search. Returns null when neither matches.
+async function resolveParcelFor(rec) {
+  const normAddr = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (rec.apn) {
+    try {
+      const p = await api.getParcelData(rec.apn);
+      if (p) return { parcel: p, matchBy: 'apn' };
+    } catch { /* not in the index — try the address */ }
+  }
+  if (rec.address) {
+    try {
+      const hits = await api.parcelSearch(rec.address);
+      const list = Array.isArray(hits) ? hits : [];
+      const want = normAddr(rec.address);
+      // Prefer an exact street-number/street match; otherwise take the nearest
+      // hit the index returned (it is address-ordered) and let the diff show it.
+      const hit = list.find((h) => normAddr(h.address) === want) || list[0];
+      if (hit) {
+        const p = await api.getParcelData(hit.apn);
+        if (p) return { parcel: p, matchBy: 'address' };
+      }
+    } catch { /* no county record — CoStar stands alone */ }
+  }
+  return { parcel: null, matchBy: 'none' };
+}
+
+// A blank numeric arrives as 0 (parseNum's empty value), which reads as a real
+// zero on the sheet — show an em-dash instead, matching the diff's own notion
+// of "blank".
+function costarDisplay(field, v) {
+  if (v === '' || v === null || v === undefined) return '—';
+  if (field === 'price') return v ? fmtCurrency(v) : '—';
+  if (field === 'buildingArea') return v ? fmtNumber(v) : '—';
+  if (field === 'landArea') return v ? fmtAcresNum(v, 2) : '—';
+  return String(v);
+}
+
+// One row of the Field | CoStar | County | Source table.
+function costarDiffRow(idx, f, choices, rerender) {
+  const pick = choices.get(`${idx}|${f.field}`) || 'costar';
+  const cls = f.conflict ? ' conflict' : (f.missing ? ' gap' : '');
+  const radio = (src) => el('input', {
+    type: 'radio',
+    name: `costar-src-${idx}-${f.field}`,
+    checked: pick === src,
+    onchange: () => { choices.set(`${idx}|${f.field}`, src); rerender(); },
+  }, src);
+  return el('tr', { class: cls.trim() },
+    el('td', { class: 'cf-label' }, f.label),
+    el('td', { class: 'cf-costar' }, costarDisplay(f.field, f.costar)),
+    el('td', { class: 'cf-county' }, costarDisplay(f.field, f.county)),
+    el('td', { class: 'cf-src' },
+      el('label', { class: 'cf-opt' }, radio('costar'), el('span', {}, 'CoStar')),
+      el('label', { class: 'cf-opt' }, radio('county'), el('span', {}, 'County')),
+    ),
+  );
+}
+
+// The review dialog: one card per imported comp, each with its own field table
+// and the two wholesale shortcuts. `choices` lives outside the render so the
+// appraiser's picks survive a re-render.
+function openCostarReview(items) {
+  const choices = new Map();
+  const body = el('div', { class: 'overlay-body costar-body' });
+
+  const renderBody = () => {
+    body.replaceChildren(...items.map((item, idx) => {
+      const head = el('div', { class: 'costar-comp-head' },
+        el('div', { class: 'costar-comp-title' },
+          el('strong', {}, item.rec.address || item.rec.apn || `Comp ${idx + 1}`),
+          el('span', { class: 'costar-comp-sub' },
+            [item.rec.city, item.rec.apn].filter(Boolean).join(' · ')),
+        ),
+        el('div', { class: 'costar-comp-match' }, matchBadge(item.matchBy)),
+        el('div', { class: 'costar-comp-wholesale' },
+          el('button', {
+            class: 'btn tiny', type: 'button',
+            onclick: () => { for (const f of item.fields) choices.set(`${idx}|${f.field}`, 'costar'); renderBody(); },
+          }, 'Use all CoStar'),
+          el('button', {
+            class: 'btn tiny', type: 'button',
+            onclick: () => { for (const f of item.fields) choices.set(`${idx}|${f.field}`, 'county'); renderBody(); },
+          }, 'Use all County'),
+        ),
+      );
+      if (!item.county) {
+        return el('div', { class: 'costar-comp' }, head,
+          el('div', { class: 'costar-comp-none' },
+            'No county parcel record matched — the CoStar values are used as-is.'));
+      }
+      return el('div', { class: 'costar-comp' }, head,
+        el('table', { class: 'costar-diff' },
+          el('thead', {}, el('tr', {},
+            el('th', {}, 'Field'), el('th', {}, 'CoStar'), el('th', {}, 'County'), el('th', {}, 'Source'))),
+          el('tbody', {}, item.fields.map((f) => costarDiffRow(idx, f, choices, renderBody))),
+        ),
+      );
+    }));
+  };
+
+  const cancel = el('button', { class: 'btn tiny' }, 'Cancel');
+  const ok = el('button', { class: 'btn tiny' }, `Add ${items.length} comp${items.length === 1 ? '' : 's'}`);
+  const panel = el('div', { class: 'overlay-panel costar-panel' }, [
+    el('div', { class: 'overlay-head' }, el('h2', {}, 'Review CoStar Comps'),
+      el('span', { class: 'costar-legend' },
+        el('i', { class: 'lg conflict' }), 'disagrees',
+        el('i', { class: 'lg gap' }), 'CoStar is blank')),
+    body,
+    el('div', { class: 'confirm-actions' }, [cancel, ok]),
+  ]);
+  const backdrop = el('div', { class: 'overlay-backdrop' }, panel);
+
+  const done = (v) => {
+    backdrop.remove();
+    document.removeEventListener('keydown', onKey);
+    if (v) commitCostarComps(items, choices);
+  };
+  const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); done(false); } };
+  cancel.onclick = () => done(false);
+  ok.onclick = () => done(true);
+  backdrop.onclick = (e) => { if (e.target === backdrop) done(false); };
+  document.addEventListener('keydown', onKey);
+
+  renderBody();
+  document.body.append(backdrop);
+  ok.focus();
+}
+
+function matchBadge(matchBy) {
+  if (matchBy === 'apn') return el('span', { class: 'match-badge ok' }, 'matched by APN');
+  if (matchBy === 'address') return el('span', { class: 'match-badge warn' }, 'matched by address');
+  return el('span', { class: 'match-badge none' }, 'no county record');
+}
+
+// Apply the picks: build a ComparableSale per comp, add it to the grid, and
+// mirror it into the machine-local comp store so it shows up on other appraisals
+// here (same store the CSV import writes to).
+function commitCostarComps(items, choices) {
+  const added = [];
+  items.forEach((item, idx) => {
+    const rec = item.county
+      ? resolveCostarSources(item.rec, item.county,
+          Object.fromEntries([...choices].filter(([k]) => k.startsWith(`${idx}|`))
+            .map(([k, v]) => [k.split('|')[1], v])))
+      : { ...item.rec };
+    added.push(rec);
+    state.data.sales.comparables = [...state.data.sales.comparables, toComparableSale(rec)];
+  });
+  activeCompIdx = state.data.sales.comparables.length - 1;
+
+  // Local mirror — dedup on APN + sale date, the same key the CSV import uses.
+  const local = getLocalComps();
+  const seen = new Set(local.map((r) => `${r.apn}|${r.saleDate}`));
+  for (const rec of added) {
+    const key = `${rec.apn}|${rec.saleDate}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    local.push(rec);
+  }
+  setLocalComps(local);
+
+  formTab = 'sales';
+  markDirty();
+  renderForm();
+  refreshComputed();
+  loadRepo();
+  toast(`Added ${added.length} CoStar comp${added.length === 1 ? '' : 's'} and saved ${local.length} local comp${local.length === 1 ? '' : 's'}.`);
+}
+
+async function onCostarFile(e) {
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  if (!file) return;
+  let res;
+  try {
+    res = await api.parseCostarFile(file);
+  } catch (err) {
+    toast(`CoStar import failed: ${err.message}`, true);
+    return;
+  }
+  const { records, unmatchedHeaders } = parseCostarRows(res?.rows);
+  if (records.length === 0) {
+    toast('No comp rows found — the file had no recognizable APN or address column.', true);
+    return;
+  }
+  if (unmatchedHeaders.length) {
+    toast(`Read ${records.length} comp${records.length === 1 ? '' : 's'} · ${unmatchedHeaders.length} column${unmatchedHeaders.length === 1 ? '' : 's'} not recognized.`);
+  }
+  // Match each row against the county index before opening the dialog so the
+  // diff is already populated.
+  const items = [];
+  for (const rec of records) {
+    const { parcel, matchBy } = await resolveParcelFor(rec);
+    items.push({ rec, matchBy, ...diffCostarVsParcel(rec, parcel) });
+  }
+  openCostarReview(items);
+}
+
 // comp editor (CompForm.tsx) — fields bind directly to the comp object
 function compTextField(label, comp, key) {
   const wrap = el('div', { class: 'field' }, el('label', {}, label));
@@ -1742,10 +1949,12 @@ function salesTab() {
           renderForm();
           refreshComputed();
         } }, '+ Manual Comp'),
+        el('button', { class: 'btn sm', title: 'Import comps from a CoStar spreadsheet export — each comp is checked against the county parcel record', onclick: () => document.getElementById('repo-costar-input')?.click() }, '⬆ CoStar Comp'),
         el('button', { class: 'btn sm', title: 'Import comps from a CSV file (stored on this machine only)', onclick: () => document.getElementById('repo-csv-input')?.click() }, '⬆ Import CSV'),
         el('button', { class: 'btn sm dark-ghost', title: 'Remove CSV-imported comps from this machine', onclick: onClearLocalComps }, 'Clear Local'),
         el('button', { class: 'btn sm dark-ghost', title: 'Reload comps from the repository', onclick: () => { loadRepo(); } }, '⟳ Reload'),
         el('input', { type: 'file', accept: '.csv,text/csv', id: 'repo-csv-input', style: 'display:none', onchange: onRepoCsvFile }),
+        el('input', { type: 'file', accept: '.xlsx,.csv', id: 'repo-costar-input', style: 'display:none', onchange: onCostarFile }),
       ),
       el('div', { class: 'repo-results', id: 'repo-results' }),
     ),
