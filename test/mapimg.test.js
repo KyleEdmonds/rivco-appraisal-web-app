@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { stackLabels, metersPerPixel, scaleBarFor, formatApn, fitZoom,
-  sanitizeEntries, parseArcGISCandidate, spreadAnchors, entryDistancesMiles } from '../wwwroot/js/mapimg.js';
+  sanitizeEntries, parseArcGISCandidate, entryDistancesMiles } from '../wwwroot/js/mapimg.js';
 
 test('stackLabels: overlapping pills are pushed apart and stay inside the frame', () => {
   const H = 200;
@@ -193,47 +193,4 @@ test('parseArcGISCandidate: rejects a low match score but trusts a scoreless res
 test('parseArcGISCandidate: rejects non-finite coordinates', () => {
   const bad = { candidates: [{ location: { x: 'abc', y: 33.9 }, score: 90 }] };
   assert.equal(parseArcGISCandidate(bad), null);
-});
-
-// --- coincident-marker spread (spreadAnchors) ---------------------------------
-
-test('spreadAnchors: leaves well-separated anchors untouched', () => {
-  const anchors = [[-117.5, 33.9], [-117.3, 33.95]];
-  const out = spreadAnchors(anchors, 13);
-  assert.deepEqual(out, anchors, 'anchors ~20 km apart are never pushed');
-});
-
-test('spreadAnchors: pushes a coincident anchor away by ~COMP_STACK_PX', () => {
-  const a = [-117.5, 33.9];
-  const out = spreadAnchors([a, [a[0], a[1]]], 13);
-  const moved = out[1];
-  assert.notDeepEqual(moved, a, 'the coincident anchor must move');
-  // At zoom 13 the offset is COMP_STACK_PX (22) screen pixels ≈ 22 × dpp degrees.
-  const dpp = 360 / (256 * Math.pow(2, 13));
-  const px = Math.hypot(moved[0] - a[0], moved[1] - a[1]) / dpp;
-  assert.ok(px > 21 && px < 23, `expected ~22 px separation, got ${px.toFixed(2)} px`);
-});
-
-test('spreadAnchors: offset scales with zoom so the visual gap stays constant', () => {
-  const a = [-117.5, 33.9];
-  const out13 = spreadAnchors([a, [a[0], a[1]]], 13);
-  const out16 = spreadAnchors([a, [a[0], a[1]]], 16);
-  const dpp13 = 360 / (256 * Math.pow(2, 13));
-  const dpp16 = 360 / (256 * Math.pow(2, 16));
-  const px13 = Math.hypot(out13[1][0] - a[0], out13[1][1] - a[1]) / dpp13;
-  const px16 = Math.hypot(out16[1][0] - a[0], out16[1][1] - a[1]) / dpp16;
-  assert.ok(Math.abs(px13 - px16) < 0.5,
-    `visual gap should be zoom-invariant (~22 px), got ${px13.toFixed(2)} vs ${px16.toFixed(2)}`);
-});
-
-test('spreadAnchors: fans three coincident anchors apart along distinct bearings', () => {
-  const a = [-117.5, 33.9];
-  const out = spreadAnchors([a, [a[0], a[1]], [a[0], a[1]]], 13);
-  const dpp = 360 / (256 * Math.pow(2, 13));
-  for (const i of [1, 2]) {
-    const px = Math.hypot(out[i][0] - a[0], out[i][1] - a[1]) / dpp;
-    assert.ok(px > 21 && px < 23, `anchor ${i} should be ~22 px away, got ${px.toFixed(2)}`);
-  }
-  // The two pushed anchors must not land on the same spot (distinct golden angles).
-  assert.notDeepEqual(out[1], out[2], 'successive coincident anchors fan apart');
 });

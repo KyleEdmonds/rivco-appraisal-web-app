@@ -500,8 +500,8 @@ export async function compositeRings(ringsByApn, { padding = 0.4, baseWidth = 12
 //
 // One ROYGBIV color per entry, indexed by the entry's own number (subject = 0 =
 // red, comp 1 = orange, …), so a pin's color says which comp it is without a
-// legend. Same seven hues and the same indexing as the .comp-pin-c0…c6 fills in
-// app.css — change one, change the other.
+// legend. The same seven values drive the Locations-table swatches, which
+// report.js reads back through packetPinColor().
 export const PACKET_PIN_COLORS = [
   '#dc2626', // 0 subject — red
   '#f97316', // 1 orange
@@ -535,6 +535,7 @@ const PACKET_INK = '#0f172a';
 // them (a golden-angle bearing when they are exactly coincident), then clamped
 // back inside the canvas. Bounded passes keep it cheap and deterministic — the
 // realistic input is five entries.
+const GOLDEN_ANGLE = 137.508; // deg — bearing for exactly-coincident badges
 function spreadBadgePts(pts, badgeR, W, H, gap = badgeR * 2.2) {
   if (pts.length < 2) return pts;
   const margin = badgeR + 6;
@@ -547,7 +548,7 @@ function spreadBadgePts(pts, badgeR, W, H, gap = badgeR * 2.2) {
         let d = Math.hypot(dx, dy);
         if (d >= gap) continue;
         if (d < 1e-6) {
-          const ang = (i * COMP_GOLDEN_ANGLE) * Math.PI / 180;
+          const ang = (i * GOLDEN_ANGLE) * Math.PI / 180;
           dx = Math.cos(ang); dy = Math.sin(ang); d = 1;
         }
         const push = (gap - d) / d;
@@ -635,10 +636,10 @@ export async function compositePacketMap(entries, { padding = 0.1, baseWidth = 1
   // Adjacent parcels put their poles of inaccessibility within a few pixels of
   // each other at a packet zoom, so one badge lands squarely on top of the next
   // and disappears — a comp that is on the map but unreadable is worse than no
-  // badge, because the reader cannot tell whether it resolved at all. The live
-  // Leaflet map solves this with `spreadAnchors`; here the same separation runs
-  // in this composite's own pixel space, so the gap tracks the badge size
-  // instead of a fixed degree offset that would vanish at a different zoom.
+  // badge, because the reader cannot tell whether it resolved at all. The
+  // separation runs in this composite's own pixel space, so the gap tracks the
+  // badge size instead of a fixed degree offset that would vanish at a different
+  // zoom.
   const pts = anchors.map((a) => Pt(a.c));
   spreadBadgePts(pts, badgeR, W, H);
   // Two passes: every shadow first, then every dome. Drawing them per-pin would
@@ -892,11 +893,11 @@ export async function geocodeAddress(address, city = '') {
 // Resolve the subject + comps into ordered map entries: { kind, n, label, addr,
 // rings, point }. Entries with a numeric county APN use their WKT geometry from
 // /api/parcel-data; entries without geometry (address-only comps) are geocoded
-// through /api/geocode and carry a point. Shared by the live Leaflet comp map
-// (initCompMap) and the canvas composite fallback (compositeSalesMap) so both
-// paths resolve anchors identically. Order is preserved (Promise.all results,
-// not completion order) so the subject stays first and comp numbers match the
-// Locations table.
+// through /api/geocode and carry a point. Shared by the map composite
+// (compositeSalesMap) and the distance table (salesDistancesMiles) so the pins
+// and the mile figures resolve anchors identically. Order is preserved
+// (Promise.all results, not completion order) so the subject stays first and
+// comp numbers match the Locations table.
 export async function resolveSalesEntries(items) {
   const list = (items || []).filter((it) =>
     it && (String(it.apn || '').trim() || String(it.address || '').trim()));
@@ -1180,176 +1181,6 @@ export function interactiveParcelMap(wkt, apn) {
         zoom: map.getZoom(),
       };
     },
-    destroy: () => {
-      if (ro) { ro.disconnect(); ro = null; }
-      if (map) { try { map.remove(); } catch { /* already removed */ } map = null; }
-    },
-  };
-}
-
-// --- live comparable-sales map (Leaflet) ------------------------------------
-// Assessor-packet comp map for the report's "Map of Comparable Sales" sheet:
-// a live, pan/zoomable Leaflet map (macro parity) with the subject + comps as
-// numbered pins — the identifier ("S" / 1..N) is baked into the marker itself,
-// so labels can never overlap the way floating badges did — fitBounds + a
-// min-zoom floor, and packet
-// chrome (north arrow, scale bar). Basemap is Google roadmap tiles (lyrs=m,
-// no key) — the same road style the canvas composite's Google base uses.
-// Returns a handle { el, destroy, invalidate }
-// or null when Leaflet is unavailable / nothing resolves (caller falls back to
-// the canvas composite).
-// `opts.onTilesReady` fires once the tile grid loads so the sheet can hide its
-// loading caption before print capture.
-const COMP_MIN_ZOOM = 13;    // macro parity: never zoom out past a parcel view
-// Comp-map pin palette: full ROYGBIV cycled by entry number so the subject and
-// every comparable are visually distinct. Index 0 (the subject) is red; comps 1–6
-// take orange, yellow, green, blue, indigo, violet; 7+ wraps back through the
-// spectrum. The fills live in app.css (.comp-pin-c0…c6) — keep the two in sync.
-const COMP_COLORS = ['red', 'orange', 'yellow', 'green', 'blue', 'indigo', 'violet'];
-// Coincident-marker separation. The legacy macro used a fixed ~3 m jitter, but
-// that is sub-pixel at the regional zoom a comp packet usually fits to, so a
-// comp that geocodes onto the subject (or another comp) vanished underneath it.
-// These push any anchor whose pixel distance (at the current zoom) is below
-// COMP_STACK_PX away along a deterministic golden-angle bearing, keeping the
-// visual gap ~constant in pixels at every zoom level.
-const COMP_STACK_PX = 22;          // pin diameter (16 px) + margin: min visual gap
-const COMP_TILE_PX = 256;          // Web-Mercator tile size (Leaflet default)
-const COMP_GOLDEN_ANGLE = 137.508; // deg — fans successive coincident markers apart
-
-// Degrees of longitude per screen pixel at `zoom` (Web-Mercator, 256 px tiles).
-function compDegPerPx(zoom) {
-  return 360 / (COMP_TILE_PX * Math.pow(2, zoom));
-}
-
-// Pure: given base anchors [lng,lat][] and a zoom, return a new [lng,lat][]
-// where any anchor sitting within COMP_STACK_PX of an earlier anchor is pushed
-// away along a deterministic golden-angle bearing so the dots never stack. The
-// offset scales with zoom, so the visual separation stays ~COMP_STACK_PX at
-// every level. Unit-tested.
-export function spreadAnchors(anchors, zoom) {
-  const out = (anchors || []).map((a) => [a[0], a[1]]);
-  if (out.length < 2) return out;
-  const z = Number.isFinite(zoom) ? zoom : COMP_MIN_ZOOM;
-  const dpp = compDegPerPx(z);
-  const stackDeg = COMP_STACK_PX * dpp;
-  let pushed = 0;
-  for (let i = 1; i < out.length; i++) {
-    let stacked = false;
-    for (let j = 0; j < i; j++) {
-      const distPx = Math.hypot(out[i][0] - out[j][0], out[i][1] - out[j][1]) / dpp;
-      if (distPx < COMP_STACK_PX) { stacked = true; break; }
-    }
-    if (stacked) {
-      const ang = ((pushed + 1) * COMP_GOLDEN_ANGLE) * Math.PI / 180;
-      out[i] = [out[i][0] + stackDeg * Math.cos(ang), out[i][1] + stackDeg * Math.sin(ang)];
-      pushed++;
-    }
-  }
-  return out;
-}
-
-export async function initCompMap(container, items, opts = {}) {
-  if (typeof L === 'undefined' || !container) return null;
-  const entries = sanitizeEntries(await resolveSalesEntries(items));
-  if (entries.length === 0) return null;
-
-  const canvas = document.createElement('div');
-  canvas.className = 'comp-map-leaflet';
-  container.appendChild(canvas);
-
-  let map = null;
-  let ro = null;
-  const markers = [];
-
-  const init = () => {
-    if (map) return;
-    const rect = canvas.getBoundingClientRect();
-    if (rect.width < 10 || rect.height < 10) return;
-    if (ro) { ro.disconnect(); ro = null; }
-    map = L.map(canvas, { zoomControl: true });
-    const fireReady = () => { if (opts.onTilesReady) opts.onTilesReady(); };
-    // Basemap: Google roadmap tiles (lyrs=m) — the same road style the composite
-    // fallback uses. Raw tile endpoint, no API key; Leaflet loads tiles as <img>,
-    // so no CORS/proxy is involved. NOTE: this map previously ran Google-roadmap
-    // tiles and was moved to Esri after intermittent tile failures; per request
-    // it is back on Google with no auto-fallback.
-    L.tileLayer(
-      'https://mt.google.com/vt/lyrs=m&hl=en&x={x}&y={y}&z={z}',
-      { maxZoom: 19, attribution: 'Map data © Google' }).addTo(map).on('load', fireReady);
-
-    // Pass 1: collect each entry's base anchor (ring centroid / pole of
-    // inaccessibility, or geocoded point) WITHOUT jitter, so the spread below
-    // can separate anchors that resolve to the same spot.
-    const base = [];
-    entries.forEach((e) => {
-      const c = e.rings
-        ? (poleOfInaccessibility(e.rings) || centroid(e.rings))
-        : [e.point.lng, e.point.lat];
-      if (c) base.push(c);
-    });
-    if (base.length === 0) { try { map.remove(); } catch { /* noop */ } map = null; return; }
-
-    // Pass 2: numbered pins (one label per marker, baked into the icon). We
-    // spread coincident anchors apart with `spreadAnchors` at the current zoom
-    // and drop a pin per entry. The subject pin reads "S" (red, larger, white
-    // ring); comp pins read their number — matching the Locations table below
-    // the map — so labels can never overlap.
-    const bounds = [];
-    const place = () => {
-      markers.forEach((m) => { try { map.removeLayer(m); } catch { /* noop */ } });
-      markers.length = 0;
-      bounds.length = 0;
-      const zoom = map.getZoom();
-      const spread = spreadAnchors(base, zoom);
-      entries.forEach((e, i) => {
-        const c = spread[i];
-        if (!c) return;
-        bounds.push([c[1], c[0]]);
-        const subject = e.kind === 'subject';
-        // Rainbow fill keyed to the entry's stable number (subject = 0 = red),
-        // so the pin color always matches its number and its table row.
-        const colorIdx = Math.min(e.n, COMP_COLORS.length - 1);
-        const size = subject ? 22 : 16;
-        const char = subject ? 'S' : String(e.n);
-        const icon = L.divIcon({
-          className: '',
-          html: `<div class="comp-pin comp-pin-c${colorIdx}${subject ? ' comp-pin-subject' : ''}">${char}</div>`,
-          iconSize: [size, size], iconAnchor: [size / 2, size / 2],
-        });
-        const marker = L.marker([c[1], c[0]], { icon, keyboard: false }).addTo(map);
-        marker.bindPopup(`<strong>${e.label}</strong>${e.addr ? ` — ${e.addr}` : ''}`);
-        markers.push(marker);
-      });
-    };
-    place();
-    if (bounds.length === 0) { try { map.remove(); } catch { /* noop */ } map = null; return; }
-    map.fitBounds(L.latLngBounds(bounds), { padding: [20, 20] });
-    // Macro min-zoom floor: a comp packet is never a world view.
-    map.once('zoomend', () => { if (map.getZoom() < COMP_MIN_ZOOM) map.setZoom(COMP_MIN_ZOOM); });
-    // Re-spread coincident markers whenever the zoom changes so the visual gap
-    // stays ~COMP_STACK_PX at every level.
-    map.on('zoomend', () => place());
-
-    // Packet chrome: native scale control + north arrow. (The old VBA comp map
-    // carried no legend; the numbered pins + the self-identifying "S" subject
-    // pin make a fixed color legend redundant, so it is intentionally omitted.)
-    L.control.scale({ imperial: true, metric: false, position: 'bottomright' }).addTo(map);
-    const north = document.createElement('div');
-    north.className = 'comp-map-north';
-    north.textContent = 'N ▲';
-    canvas.appendChild(north);
-
-    map.invalidateSize();
-  };
-  // Same deferred-init pattern as interactiveParcelMap: the container is not
-  // in the DOM (size 0) until the report sheet is attached; init when sized.
-  ro = new ResizeObserver(() => { if (!map) init(); else map.invalidateSize(); });
-  ro.observe(canvas);
-  requestAnimationFrame(init);
-
-  return {
-    el: canvas,
-    invalidate: () => { if (map) map.invalidateSize(); },
     destroy: () => {
       if (ro) { ro.disconnect(); ro = null; }
       if (map) { try { map.remove(); } catch { /* already removed */ } map = null; }
