@@ -495,10 +495,39 @@ export async function compositeRings(ringsByApn, { padding = 0.4, baseWidth = 12
 // point } — the subject first, comps numbered 1..N. Unlike the satellite GIS
 // photo composite, this draws a Google Static Maps road base (via the
 // /api/staticmap proxy; ArcGIS street tiles are the offline fallback) with
-// packet chrome: colored parcel outlines (red = subject, blue = comps),
-// numbered badges, a legend, a north arrow, and a scale bar.
-const PACKET_SUBJECT = { line: '#dc2626', fill: 'rgba(220,38,38,0.25)', badge: '#dc2626' };
-const PACKET_COMP = { line: '#2563eb', fill: 'rgba(37,99,235,0.25)', badge: '#2563eb' };
+// packet chrome: colored parcel outlines, numbered dome badges, a north arrow,
+// and a scale bar.
+//
+// One ROYGBIV color per entry, indexed by the entry's own number (subject = 0 =
+// red, comp 1 = orange, …), so a pin's color says which comp it is without a
+// legend. Same seven hues and the same indexing as the .comp-pin-c0…c6 fills in
+// app.css — change one, change the other.
+export const PACKET_PIN_COLORS = [
+  '#dc2626', // 0 subject — red
+  '#f97316', // 1 orange
+  '#eab308', // 2 yellow
+  '#16a34a', // 3 green
+  '#2563eb', // 4 blue
+  '#4f46e5', // 5 indigo
+  '#9333ea', // 6 violet
+];
+export function packetPinColor(n) {
+  const i = Number.isFinite(n) ? Math.abs(Math.round(n)) : 0;
+  return PACKET_PIN_COLORS[i % PACKET_PIN_COLORS.length];
+}
+// amt > 0 lightens toward white, amt < 0 darkens toward black. Used for the
+// dome's gradient stops, which have to be derived from the pin color rather
+// than hardcoded so a new palette entry still shades correctly.
+function shadeHex(hex, amt) {
+  const v = parseInt(hex.slice(1), 16);
+  const ch = [(v >> 16) & 255, (v >> 8) & 255, v & 255].map((c) =>
+    Math.round(amt >= 0 ? c + (255 - c) * amt : c * (1 + amt)));
+  return `rgb(${ch[0]},${ch[1]},${ch[2]})`;
+}
+function hexAlpha(hex, a) {
+  const v = parseInt(hex.slice(1), 16);
+  return `rgba(${(v >> 16) & 255},${(v >> 8) & 255},${v & 255},${a})`;
+}
 const PACKET_INK = '#0f172a';
 
 // Mutates `pts` in place so no two badges land on top of each other. Each point
@@ -568,10 +597,12 @@ export async function compositePacketMap(entries, { padding = 0.1, baseWidth = 1
     const mx = mercX(lng), my = mercY(lat);
     return [(mx - xmin) / (xmax - xmin) * W, (ymax - my) / (ymax - ymin) * H];
   };
-  // Parcel outlines first (subject red, comps blue), under the badges/labels.
+  // Parcel outlines first, in the entry's own color, under the badges. The fill
+  // is deliberately faint — seven hues at full strength would fight the basemap
+  // for attention, and the outline plus the badge carry the identification.
   for (const e of usable) {
     if (!e.rings || e.rings.length === 0) continue;
-    const col = e.kind === 'subject' ? PACKET_SUBJECT : PACKET_COMP;
+    const hex = packetPinColor(e.n);
     for (const ring of e.rings) {
       const pts = ring.map(Pt);
       if (pts.length < 3) continue;
@@ -579,9 +610,9 @@ export async function compositePacketMap(entries, { padding = 0.1, baseWidth = 1
       ctx.moveTo(pts[0][0], pts[0][1]);
       for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
       ctx.closePath();
-      ctx.fillStyle = col.fill;
+      ctx.fillStyle = hexAlpha(hex, 0.22);
       ctx.fill();
-      ctx.strokeStyle = col.line;
+      ctx.strokeStyle = hex;
       ctx.lineWidth = 4;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
@@ -610,99 +641,86 @@ export async function compositePacketMap(entries, { padding = 0.1, baseWidth = 1
   // instead of a fixed degree offset that would vanish at a different zoom.
   const pts = anchors.map((a) => Pt(a.c));
   spreadBadgePts(pts, badgeR, W, H);
-  // Badge rects go to the chrome pass so the legend can refuse to land on one.
-  const badgeRects = [];
+  // Two passes: every shadow first, then every dome. Drawing them per-pin would
+  // let one pin's cast shadow darken the neighbor sitting just below it.
+  for (const [idx, a] of anchors.entries()) {
+    const [px, py] = pts[idx];
+    drawPinShadow(ctx, px, py, a.dot ? badgeR * 0.6 : badgeR);
+  }
   anchors.forEach((a, idx) => {
     const [px, py] = pts[idx];
-    const col = a.e.kind === 'subject' ? PACKET_SUBJECT : PACKET_COMP;
+    const hex = packetPinColor(a.e.n);
     const r = a.dot ? badgeR * 0.6 : badgeR;
-    badgeRects.push({ x: px - r, y: py - r, w: r * 2, h: r * 2 });
-    ctx.beginPath();
-    if (a.dot) {
-      ctx.arc(px, py, badgeR * 0.6, 0, Math.PI * 2);
-      ctx.fillStyle = col.badge;
-      ctx.fill();
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = Math.max(1.5, badgeR * 0.25);
-      ctx.stroke();
-    } else {
-      ctx.arc(px, py, badgeR, 0, Math.PI * 2);
-      ctx.fillStyle = col.badge;
-      ctx.fill();
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = Math.max(2, badgeR * 0.22);
-      ctx.stroke();
-      ctx.fillStyle = '#ffffff';
-      ctx.font = `bold ${Math.round(badgeR * 1.1)}px 'Inter', 'Segoe UI', system-ui, sans-serif`;
+    drawDomePin(ctx, px, py, r, hex);
+    if (!a.dot) {
+      ctx.font = `bold ${Math.round(r * 1.05)}px 'Inter', 'Segoe UI', system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(a.e.kind === 'subject' ? 'S' : String(a.e.n), px, py + badgeR * 0.08);
+      // Dark halo under the white glyph: the yellow pin is light enough that
+      // white-on-yellow alone disappears at packet size.
+      ctx.lineWidth = Math.max(2, r * 0.22);
+      ctx.strokeStyle = 'rgba(15,23,42,0.85)';
+      ctx.lineJoin = 'round';
+      const glyph = a.e.kind === 'subject' ? 'S' : String(a.e.n);
+      ctx.strokeText(glyph, px, py + r * 0.06);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(glyph, px, py + r * 0.06);
     }
   });
-  drawPacketChrome(ctx, W, H, baseZ, (ymin + ymax) / 2,
-    usable.some((e) => e.kind !== 'subject'), badgeRects);
+  drawPacketChrome(ctx, W, H, baseZ, (ymin + ymax) / 2);
   return canvas.toDataURL('image/png');
 }
 
-// Legend, north arrow (top-right), scale bar (bottom-right) — the chrome that
-// makes a composite read as a county assessor packet map. `hasComps` drops the
-// comparable row on subject-only maps (the overview page).
+// A soft ellipse under the pin, offset down-right as if lit from the upper left.
+// Flat circles read as stickers on the basemap; the shadow is what makes the
+// pin sit on the ground.
+function drawPinShadow(ctx, px, py, r) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.ellipse(px + r * 0.22, py + r * 1.35, r * 0.95, r * 0.34, 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(15,23,42,0.30)';
+  ctx.fill();
+  ctx.restore();
+}
+
+// A sphere: radial gradient from a lit upper-left highlight through the pin
+// color to a darkened lower-right limb, plus a dark rim and a specular dot.
+function drawDomePin(ctx, px, py, r, hex) {
+  const g = ctx.createRadialGradient(
+    px - r * 0.34, py - r * 0.4, r * 0.08,
+    px, py, r * 1.02,
+  );
+  g.addColorStop(0, shadeHex(hex, 0.62));
+  g.addColorStop(0.42, hex);
+  g.addColorStop(1, shadeHex(hex, -0.48));
+  ctx.beginPath();
+  ctx.arc(px, py, r, 0, Math.PI * 2);
+  ctx.fillStyle = g;
+  ctx.fill();
+  ctx.lineWidth = Math.max(1.5, r * 0.13);
+  ctx.strokeStyle = 'rgba(15,23,42,0.55)';
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.ellipse(px - r * 0.33, py - r * 0.4, r * 0.3, r * 0.19, -0.6, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255,255,255,0.6)';
+  ctx.fill();
+}
+
+// North arrow (top-right) and scale bar (bottom-right) — the chrome that makes
+// a composite read as a county assessor packet map.
 //
-// `badgeRects` are the pixel bounds of every numbered pin. The legend is drawn
-// last and is near-opaque, so a fixed bottom-left slot would bury whichever
-// comps cluster near the subject — and those are exactly the comps a reader
-// cross-references against the table below. The legend therefore takes the
-// first corner that clears both the pins and the other two chrome boxes.
-function drawPacketChrome(ctx, W, H, z, centerLat, hasComps = true, badgeRects = []) {
+// There is no color legend. Each pin carries its own entry number and its own
+// ROYGBIV color, and the Locations table below the map repeats that color as a
+// swatch, so a key would only restate what is already on the page — and a
+// near-opaque box anywhere on the map risks covering the very comps it is
+// meant to explain.
+function drawPacketChrome(ctx, W, H, z, centerLat) {
   const font = Math.max(13, W * 0.0145);
-  const pad = font * 0.7;
-  const swatch = font * 0.8;
   ctx.save();
   ctx.font = `bold ${font}px 'Inter', 'Segoe UI', system-ui, sans-serif`;
-  // --- legend ---
-  const rows = [['Subject', PACKET_SUBJECT.badge]];
-  if (hasComps) rows.push(['Comparable (numbered)', PACKET_COMP.badge]);
-  let textW = 0;
-  for (const [t] of rows) textW = Math.max(textW, ctx.measureText(t).width);
-  const boxW = pad * 2 + swatch + font * 0.6 + textW;
-  const boxH = pad * 2 + rows.length * (font + pad * 0.8);
-  // The north arrow and scale bar keep their packet-standard corners; the
-  // legend yields to them as well as to the pins.
   const ah = font * 2.2;
-  const northBox = { x: W - 34 - font * 0.9, y: 12, w: font * 1.8, h: ah + font + 12 };
   const bar = scaleBarFor(z, centerLat, W * 0.18);
   const barX1 = W - 18, barX0 = barX1 - bar.pixels, barY = H - 22;
-  const scaleBox = { x: barX0 - 8, y: barY - font - 10, w: bar.pixels + 16, h: font + 22 };
-  const inset = 14;
-  const GAP = 6;
-  const clears = (r) => [...badgeRects, northBox, scaleBox].every((o) =>
-    r.x + r.w + GAP <= o.x || o.x + o.w + GAP <= r.x ||
-    r.y + r.h + GAP <= o.y || o.y + o.h + GAP <= r.y);
-  const spots = [
-    { x: inset, y: H - inset - boxH },              // bottom-left: packet default
-    { x: W - inset - boxW, y: H - inset - boxH },   // bottom-right
-    { x: inset, y: inset },                         // top-left
-    { x: W - inset - boxW, y: inset },              // top-right
-  ];
-  const spot = spots.find((s) => clears({ ...s, w: boxW, h: boxH })) || spots[0];
-  const bx = spot.x, by = spot.y;
-  ctx.fillStyle = 'rgba(255,255,255,0.92)';
-  ctx.strokeStyle = PACKET_INK;
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  if (typeof ctx.roundRect === 'function') ctx.roundRect(bx, by, boxW, boxH, 4);
-  else ctx.rect(bx, by, boxW, boxH);
-  ctx.fill();
-  ctx.stroke();
-  rows.forEach(([t, color], i) => {
-    const ry = by + pad + i * (font + pad * 0.8);
-    ctx.fillStyle = color;
-    ctx.fillRect(bx + pad, ry + font * 0.15, swatch, swatch);
-    ctx.fillStyle = PACKET_INK;
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    ctx.fillText(t, bx + pad + swatch + font * 0.6, ry);
-  });
   // --- north arrow ---
   const nx = W - 34, ny = 18;
   ctx.fillStyle = 'rgba(255,255,255,0.92)';
@@ -1009,17 +1027,19 @@ export async function salesDistancesMiles(items) {
   return miles;
 }
 
-// Map of Comparable Sales: the subject + every comp in one composite. The first
-// item is the subject (red outline + "S" badge); the rest are comps numbered 1..N
-// (blue outlines + numbered badges). Entries with a county APN use their
-// geometry; entries without geometry (address-only comps) are geocoded and drawn
-// as colored dots. `items` is an array of { apn, address, city }. Returns a PNG
-// data URL, or null when nothing resolves. Cached on the item list like
-// compositeParcelMap. `opts` (e.g. { padding, street, packet }) is forwarded to
-// the renderer and folded into the cache key so a different framing/layer never
-// reuses a stale image. With `packet: true` the assessor-packet chrome
-// (legend, north arrow, scale bar, badges) is drawn; without it the map keeps
-// the plain outline+label look used by older callers.
+// Map of Comparable Sales: the subject + every comp in one composite. Each item
+// gets its own ROYGBIV color keyed to its position (subject = red + "S" badge,
+// comp 1 = orange, comp 2 = yellow, …) so the outline, the dome badge, and the
+// matching swatch in the Locations table all read as the same parcel. Entries
+// with a county APN use their geometry; entries without geometry (address-only
+// comps) are geocoded and drawn as colored dots. `items` is an array of
+// { apn, address, city }. Returns a PNG data URL, or null when nothing
+// resolves. Cached on the item list like compositeParcelMap. `opts` (e.g.
+// { padding, street, packet }) is forwarded to the renderer and folded into the
+// cache key so a different framing/layer never reuses a stale image. With
+// `packet: true` the assessor-packet chrome (north arrow, scale bar, dome
+// badges) is drawn; without it the map keeps the plain outline+label look used
+// by older callers.
 export async function compositeSalesMap(items, opts = {}) {
   const list = (items || []).filter((it) =>
     it && (String(it.apn || '').trim() || String(it.address || '').trim()));

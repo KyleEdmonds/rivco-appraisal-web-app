@@ -2012,7 +2012,19 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
   background: var(--bg-soft); color: var(--navy); border-color: var(--line-strong);
   font-size: 12px; white-space: nowrap;
 }
-.loc-rowk { width: 118px; padding: 3px 6px 3px 8px; }
+.loc-rowk { width: 132px; padding: 3px 6px 3px 8px; }
+/* The row's map-pin color. This is the map's key, relocated into the table:
+   the pin above carries the same fill, so a reader matches row to pin without
+   a legend box sitting over part of the map. Shaded like the map's dome pins
+   so the two read as the same object rather than a flat chip. */
+.loc-dot {
+  display: inline-block; width: 11px; height: 11px; border-radius: 50%;
+  margin-right: 6px; vertical-align: -1px;
+  border: 1px solid rgba(15, 23, 42, 0.55);
+  box-shadow: inset -1px -2px 2px rgba(15, 23, 42, 0.45),
+              inset 1px 1px 2px rgba(255, 255, 255, 0.55),
+              0 1px 1px rgba(15, 23, 42, 0.3);
+}
 .loc-col-photo { width: 132px; }
 .loc-col-apn { width: 104px; }
 .loc-col-dist { width: 104px; }
@@ -2123,7 +2135,9 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
 .comp-pin-subject { width: 22px; height: 22px; font-size: 11px; border: 2px solid #fff; box-shadow: 0 0 0 2px #111, 0 1px 3px rgba(0, 0, 0, 0.5); }
 /* ROYGBIV fills keyed to the entry number (subject = c0). Comp 1 (orange) and
    Comp 2 (yellow) are deliberately far apart in hue so adjacent comps never
-   read as the same color at 16 px. Keep in sync with COMP_COLORS (mapimg.js). */
+   read as the same color at 16 px. Same seven hues as PACKET_PIN_COLORS
+   (mapimg.js), which drives the report map's dome pins and the Locations-table
+   swatches — change one, change the other. */
 .comp-pin-c0 { background: #dc2626; }  /* Subject (n=0) — red */
 .comp-pin-c1 { background: #f97316; }  /* Comp 1 — orange */
 .comp-pin-c2 { background: #eab308; }  /* Comp 2 — yellow (dark enough for the white number) */

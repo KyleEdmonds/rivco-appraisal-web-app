@@ -11,7 +11,7 @@ import {
   resolveSubjectPhotoUrls, resolveCoverPhotoUrl, resolveCompPhotoUrls, photoImg,
   computePortfolioAggregate, reportMode, effectiveAge,
 } from './core.js';
-import { compositeParcelMap, compositeSalesMap, formatApn, salesDistancesMiles } from './mapimg.js';
+import { compositeParcelMap, compositeSalesMap, formatApn, salesDistancesMiles, packetPinColor } from './mapimg.js';
 import { ensureAttachmentRendered, getCachedPages } from './attachments.js';
 
 // Letter page wrapper: navy masthead + body + footer (matches original ReportSheet).
@@ -1384,7 +1384,12 @@ function mapSheet(d) {
       el('th', { class: 'loc-col-dist' }, 'Distance from Subject'),
     )),
     el('tbody', {}, ...locCols.map((c, i) => el('tr', {},
-      el('th', { class: 'loc-rowk', scope: 'row' }, c.label),
+      // The swatch is the map's key, relocated: the pin on the map carries this
+      // exact color, so the reader matches row to pin without a legend box
+      // covering part of the map.
+      el('th', { class: 'loc-rowk', scope: 'row' },
+        el('span', { class: 'loc-dot', style: `background:${packetPinColor(i)}` }),
+        c.label),
       thumbCell(c.photo, c.alt),
       el('td', { class: 'loc-apn' }, c.apn || '—'),
       el('td', { class: 'loc-addr' }, c.addr),
