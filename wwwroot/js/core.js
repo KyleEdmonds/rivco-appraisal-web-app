@@ -67,7 +67,10 @@ export function el(tag, attrs = {}, ...children) {
   for (const [k, v] of Object.entries(attrs)) {
     if (k === 'class') node.className = v;
     else if (k.startsWith('on') && typeof v === 'function') node.addEventListener(k.slice(2), v);
-    else if (v !== null && v !== undefined) node.setAttribute(k, v);
+    // false omits the attribute, matching how children treat it. HTML boolean
+    // attributes are present-or-absent, so setAttribute('checked', false) would
+    // check the box — a caller passing a boolean means "off", not the string.
+    else if (v !== false && v !== null && v !== undefined) node.setAttribute(k, v);
   }
   for (const c of children.flat()) {
     if (c === null || c === undefined || c === false) continue;
