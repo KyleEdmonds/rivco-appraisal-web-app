@@ -2071,14 +2071,23 @@ const parseMoney = (raw) => {
   const n = Number(String(raw).replace(/[^0-9.\-]/g, ''));
   return Number.isFinite(n) ? n : 0;
 };
-// The display string for an editable grid input. Mirrors the report's cell text
-// for price (fmtCurrency), building area (fmtNumber) and year built (derived);
-// every other field shows its raw stored value. Used both when the grid is built
-// and by refreshSalesGridDerived's input sync, so the two never drift.
+// The display string for an editable grid cell. Mirrors the report's cell text
+// (report.js salesSheet) so the grid and the PDF read identically: price via
+// fmtCurrency, building area via fmtNumber, year built derived, APN dashed, and
+// address/city capitalized. Used both when the grid is built and by
+// refreshSalesGridDerived's input sync, so the two never drift.
+//
+// Capitalizing here means an edit stores the capitalized form. That is safe
+// because the report title-cases on render regardless of the stored case — the
+// grid and the PDF print the same string either way, so what you see is what
+// gets saved.
 const gridInputValue = (c, field) => {
   if (field === 'yearBuilt') { const yb = compYearBuilt(c); return yb > 0 ? String(yb) : ''; }
   if (field === 'price') { const v = Number(c.price) || 0; return v > 0 ? fmtCurrency(v) : ''; }
   if (field === 'buildingArea') { const v = Number(c.buildingArea) || 0; return v > 0 ? fmtNumber(v) : ''; }
+  if (field === 'parcel') return formatApn(c.parcel);
+  if (field === 'address') return titleCase(c.address);
+  if (field === 'city') return normalizeCity(c.city);
   const v = c[field];
   return v == null ? '' : String(v);
 };
@@ -2135,35 +2144,48 @@ function buildSalesGrid() {
   table.appendChild(tbody);
 
   // Editable comp cell. Commits through compSet on change (blur / Enter).
-  // Most fields are plain number/text inputs, but three mirror the report's
-  // presentation so the grid looks identical to the PDF:
-  //   • price         → "$12,607,000" (fmtCurrency), parsed back on edit.
-  //   • buildingArea  → "41,820" (fmtNumber), parsed back on edit.
-  //   • yearBuilt     → the report's derived year (stored year, else age-derived).
-  // Transfer Date stays a date input so it always yields an ISO yyyy-MM-dd string.
+  // Three kinds of control, chosen by what the field holds:
+  //   • Transfer Date → <input type="date">, so it always yields an ISO
+  //     yyyy-MM-dd string and gets the browser's calendar picker.
+  //   • Year Built / Age / Land Area → <input type="number"> (step="any").
+  //   • everything else → an auto-growing <textarea>. A street address or a
+  //     property type is longer than the column, and an <input> cannot wrap —
+  //     it just clips. A textarea with `field-sizing: content` (app.css) wraps
+  //     and grows to fit, matching the read-only cells' own wrapping.
   const editCell = (comp, i, field, num) => {
     const isDate = field === 'saleDate';
     const isPrice = field === 'price';
     const isArea = field === 'buildingArea';
-    // Formatted/text inputs can't be type="number" (they hold "$" / ","), so
-    // price + buildingArea use text inputs; yearBuilt stays a number input and
-    // its display value is derived by gridInputValue().
-    const textInput = isPrice || isArea;
-    const input = el('input', {
-      class: 'sg-cell' + (num ? ' sg-num' : ''),
-      'data-comp': String(i), 'data-field': field,
-      type: isDate ? 'date' : (num && !textInput ? 'number' : 'text'),
-      ...(num && !textInput ? { step: 'any' } : {}),
-    });
+    // Formatted values hold "$" and ",", so price and building area cannot be
+    // type="number"; yearBuilt's display value is derived by gridInputValue().
+    const isNumber = num && !isPrice && !isArea;
+    const input = isDate || isNumber
+      ? el('input', {
+          class: 'sg-cell' + (num ? ' sg-num' : ''),
+          'data-comp': String(i), 'data-field': field,
+          type: isDate ? 'date' : 'number',
+          ...(isNumber ? { step: 'any' } : {}),
+        })
+      : el('textarea', {
+          class: 'sg-cell sg-wrap', rows: '1',
+          'data-comp': String(i), 'data-field': field,
+        });
     input.value = gridInputValue(comp, field);
+    // app.css hides the date input's calendar indicator so the year fits in the
+    // column; that also removes the only thing that opened the picker, so open
+    // it from the click instead.
+    if (isDate) input.addEventListener('click', () => input.showPicker?.());
     input.addEventListener('change', () => {
       const raw = String(input.value).trim();
       // Date inputs already hold ISO (or ''), so store verbatim.
       if (isDate) { compSet(comp, { [field]: raw }); return; }
       if (isPrice || isArea) { compSet(comp, { [field]: parseMoney(raw) }); return; }
+      // The cell displays a dashed APN; store the bare digits so the stored
+      // value stays comparable with the parcel index and the other comp stores.
+      if (field === 'parcel') { compSet(comp, { parcel: raw.replace(/[^0-9]/g, '') }); return; }
       compSet(comp, { [field]: num ? (raw === '' ? 0 : Number(raw)) : raw });
     });
-    // sg-edit-cell zeroes the td padding so the input's own padding (4px 10px)
+    // sg-edit-cell zeroes the td padding so the control's own padding (4px 10px)
     // keeps its text aligned with the read-only .sales-grid cells.
     return el('td', { class: 'sg-edit-cell' }, input);
   };
@@ -2340,10 +2362,11 @@ function refreshSalesGridDerived(wrap) {
     }
     set(`net-${i}`, net !== 0 ? pct(net) : '0%');
   });
-  // Sync editable input values from state (so edits made in the left-side comp
-  // form show up in the grid). Skip the focused input so we don't stomp on
-  // what the user is currently typing.
-  wrap.querySelectorAll('input[data-comp][data-field]').forEach((input) => {
+  // Sync editable control values from state (so edits made in the left-side comp
+  // form show up in the grid). Skip the focused control so we don't stomp on
+  // what the user is currently typing. Text cells are textareas (they wrap),
+  // the rest are inputs, so the selector has to cover both.
+  wrap.querySelectorAll('input[data-comp][data-field], textarea[data-comp][data-field]').forEach((input) => {
     if (input === document.activeElement) return;
     const c = comps[Number(input.getAttribute('data-comp'))];
     if (!c) return;

@@ -1336,6 +1336,25 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
    the Subject and Comp columns look misaligned against each other. */
 .sales-grid .sg-cell:focus { outline: 2px solid var(--ind-500); outline-offset: -2px; background: #fff; }
 .sales-grid .sg-cell::placeholder { color: var(--muted-2); }
+/* Auto-growing text cell. An <input> cannot wrap — a street address or a
+   property type longer than the column simply clips. `field-sizing: content`
+   makes the textarea size itself to its text, so it wraps onto as many lines as
+   the column needs and the row grows with it, the same way the read-only cells
+   (white-space: normal) already do. */
+.sales-grid .sg-wrap {
+  display: block; resize: none; overflow: hidden; min-height: 0;
+  field-sizing: content; line-height: 1.35;
+}
+/* The date cell clips its own text: the column is ~104px, which leaves an ~86px
+   content box, and mm/dd/yyyy does not fit in that at the grid's 14px. The
+   calendar indicator is not the culprit — hiding it entirely still clipped the
+   year at 14px, and it reserves a fixed slot at every size it is drawn, so
+   shrinking it buys nothing. 12px is the smallest size that reads the full date
+   in the box; the indicator is hidden to give the text the whole box, and
+   editCell() re-opens the picker on click so the calendar is still one click
+   away. */
+.sales-grid .sg-cell[type="date"] { font-size: 12px; padding: 4px 6px; }
+.sales-grid .sg-cell[type="date"]::-webkit-calendar-picker-indicator { display: none; }
 
 /* sales comparison grid */
 /* Inline "Recalc" button beside an auto-populated adjustment's row label
