@@ -1592,6 +1592,25 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
   letter-spacing: 0.1em;
   color: var(--navy);
 }
+/* The subject photo opens the page, as in the county packet. A fixed height
+   keeps it from crowding the map out of the page. */
+.ov-photo {
+  flex: 0 0 auto;
+  height: 190px;
+  margin: 0 0 8px;
+  border: 1px solid var(--border);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg);
+}
+.ov-photo img { width: 100%; height: 100%; object-fit: cover; }
+.ov-photo-ph { font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted-2); }
+/* The packet's one-line subject summary. */
+.ov-summary { margin: 0 0 8px; font-size: 11px; }
+.ov-summary th, .ov-summary td { padding: 4px 7px; }
+.ov-summary th { white-space: nowrap; }
 .ov-values { margin: 0 0 4px; font-size: 12px; }
 .ov-values th, .ov-values td { padding: 5px 9px; }
 .ov-vk { width: 55%; }
@@ -1951,17 +1970,7 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
    money figures, and notes are uniform; only the notes row is smaller
    (13px) for its full-width prose. Labels use the base 10px. */
 .cov-facts { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px 14px; }
-/* Four values across — the appeal cover's value row. */
-.cov-facts-4 { grid-template-columns: repeat(4, 1fr); }
-/* A second grid inside the same box, separated by a hairline rule. */
-.cov-facts-values { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
-/* The appeal cover carries one more grid row than the transfer cover, so its
-   column gaps are tightened to keep the sheet on a single letter page. */
-.cov-inner-ap { gap: 12px; }
 .cov-facts .cov-k { white-space: nowrap; }
-/* The narrower value columns let the long opinion labels wrap instead of
-   colliding across the gap. */
-.cov-facts-4 .cov-k { white-space: normal; }
 .cov-facts .cov-field-nowrap .cov-v { white-space: nowrap; }
 .cov-field-full { grid-column: 1 / -1; }
 .cov-facts .cov-field-full .cov-v { font-size: 13px; font-weight: 600; line-height: 1.5; color: #475569; white-space: pre-wrap; }
@@ -2027,6 +2036,49 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
 /* Packet chrome overlays (pointer-events: none so pan/zoom passes through). */
 .comp-map-north { position: absolute; top: 10px; right: 10px; z-index: 500; pointer-events: none; background: rgba(255, 255, 255, 0.92); border: 1.5px solid #0f172a; border-radius: 4px; padding: 4px 8px; font: 700 12px 'Inter', 'Segoe UI', system-ui, sans-serif; color: #0f172a; }
 .img-cap { color: var(--muted-2); font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; }
+
+/* --- appeal cover -----------------------------------------------------------
+   The county's own appeal-case cover: a bare white page with the seal beside a
+   centered letterhead, then the case facts down the middle of the page. No
+   masthead, no footer, no photo — it is meant to be read next to the county's
+   PDF packet, so it deliberately breaks from the transfer cover's language. */
+.ap-cover { padding: 0; }
+.ap-letterhead { display: flex; align-items: center; gap: 18px; padding: 34px 44px 0; }
+.ap-seal { width: 104px; height: 104px; flex: 0 0 auto; }
+/* The letterhead is centered over the space the seal leaves, not over the page. */
+.ap-headtext { flex: 1 1 auto; text-align: center; }
+.ap-head-line { font-size: 19px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: #0f172a; line-height: 1.5; }
+/* The case facts run down the page as four blocks at the county packet's own
+   spacing: the board / hearing / case number grouped tightly under the
+   letterhead, then the parties, the values, and the presenting appraiser's
+   block near the foot of the page. Spacing is explicit rather than distributed
+   so the blocks land where the packet puts them. */
+.ap-body {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 120px 60px 40px;
+  text-align: center;
+}
+.ap-g-case { display: flex; flex-direction: column; align-items: center; gap: 34px; margin-bottom: 70px; }
+.ap-board, .ap-hearing, .ap-caselabel { font-size: 15px; font-weight: 700; letter-spacing: 0.03em; text-transform: uppercase; color: #0f172a; }
+.ap-casenum { font-size: 24px; font-weight: 800; letter-spacing: 0.02em; color: #0f172a; }
+/* The block spacing lives here rather than on .ap-body's neighbours: this rule
+   sets the shorthand, so a margin-bottom declared earlier would be reset. */
+.ap-parties { border-collapse: collapse; margin: 0 auto 62px; }
+.ap-values { border-collapse: collapse; margin: 0 auto 190px; }
+.ap-parties td { padding: 5px 0; font-size: 13px; color: #0f172a; }
+.ap-parties .apk { text-align: right; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; padding-right: 22px; white-space: nowrap; }
+.ap-parties .apv { text-align: left; font-weight: 600; }
+/* Label / value / unit-rate columns. The label column is right-aligned against
+   the value so the three rows read as one block, as in the county packet. */
+.ap-values td { padding: 6px 0; font-size: 13px; color: #0f172a; }
+.ap-values .apv-k { text-align: right; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; padding-right: 26px; white-space: nowrap; }
+.ap-values .apv-v { text-align: right; font-weight: 600; white-space: nowrap; padding-right: 26px; }
+.ap-values .apv-r { text-align: left; font-weight: 600; white-space: nowrap; }
+.ap-presented { font-size: 11px; line-height: 1.7; text-transform: uppercase; letter-spacing: 0.04em; color: #0f172a; }
+.ap-pres-by { font-weight: 800; }
 
 /* stipulation cover */
 .st-inner { padding: 28px 40px; }

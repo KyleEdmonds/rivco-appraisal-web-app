@@ -262,29 +262,36 @@ test('report appeal: overview + narrative sheets follow the cover', () => {
   }
 });
 
-test('report appeal: the cover is built on the transfer cover scaffolding', () => {
+test('report appeal: the cover mirrors the county packet, not the transfer cover', () => {
   const d = mkAppeal({});
   d.property.appealType = 'proposition8';
   d.cover.caseNumber = '25-03890';
   d.cover.hearingDate = '2026-08-12';
   d.cover.applicant = 'USPF RAILROAD LP';
+  d.cover.agent = 'MIKE MARTINEZ';
   state.data = d;
   renderReport();
   const cover = sectionOf([...root.children].filter((c) => c._cls.includes('sheet-scale')), 'cover');
-  // The transfer cover's scaffolding: masthead (from sheet()), the centered
-  // title, the address banner, the facts box, and the parcel photo.
   const hasClass = (cls) => [...cover.walk()].some((n) => n.nodeType === 1 && n._cls.split(/\s+/).includes(cls));
-  for (const cls of ['sheet-masthead', 'cov-title', 'cov-addr', 'cov-box', 'cov-photo']) {
+  // The county's own appeal-case cover: seal beside a centered letterhead, then
+  // the case facts down the page. No masthead, no footer, no parcel photo.
+  for (const cls of ['ap-cover', 'ap-letterhead', 'ap-seal', 'ap-body', 'ap-casenum', 'ap-values']) {
     assert.ok(hasClass(cls), `cover carries .${cls}`);
   }
+  for (const cls of ['sheet-masthead', 'sheet-footer', 'cov-photo']) {
+    assert.ok(!hasClass(cls), `cover has no .${cls}`);
+  }
   const text = textOf(cover);
-  assert.ok(text.includes('Property Appeal Valuation Report'), 'report title');
-  assert.ok(text.includes('Proposition 8'), 'appeal type named on the cover');
   assert.ok(text.includes('25-03890'), 'case number');
   assert.ok(text.includes('USPF RAILROAD LP'), 'applicant');
-  for (const v of ['20,000,000', '14,000,000', '16,000,000', '15,700,000']) {
+  assert.ok(text.includes('MIKE MARTINEZ'), 'agent');
+  // The packet's cover carries three opinions of value, each with its unit rate.
+  for (const v of ['20,000,000', '14,000,000', '16,000,000']) {
     assert.ok(text.includes(`$${v}`), `value ${v}`);
   }
+  assert.ok(text.includes('/sqft'), 'unit rate beside each value');
+  // The concluded value belongs to the overview, not the cover.
+  assert.ok(!text.includes('$15,700,000'), 'concluded value stays off the cover');
 });
 
 test('report appeal: overview value table carries all four values', () => {
