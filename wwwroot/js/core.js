@@ -429,20 +429,23 @@ export function applyMateriality(value, threshold = MATERIALITY_THRESHOLD) {
 }
 
 /**
- * Round an adjustment to a whole percent, rounding DOWN (toward negative
- * infinity) so a .5 fraction never survives: 4.5 → 4, 5.5 → 5, −4.5 → −5.
- * The age basis is 0.5%/yr, so an odd year gap yields X.5; whole-number
- * adjustments are preferred and "round down" is Math.floor. (The raw value is
- * always an integer or X.5, so floor == "drop the half" for the positive case
- * and rounds negatives away from zero.)
+ * Round an adjustment to a whole percent toward zero, so a .5 fraction never
+ * survives and both signs lose the same amount: 4.5 → 4, 5.5 → 5, −4.5 → −4,
+ * −5.5 → −5. The age basis is 0.5%/yr, so an odd year gap always yields X.5.
+ *
+ * Toward zero, not down. Math.floor would round negatives AWAY from zero
+ * (−4.5 → −5), which made the two signs behave differently and — worse — let a
+ * raw −4.5% cross the 5% materiality gate as a −5% suggestion. Truncating keeps
+ * the gate looking at the honest magnitude: a 4.5% gap is suppressed whichever
+ * way the comp is older, and a 5.5% gap survives whichever way.
  */
-function roundHalfDown(v) {
-  return Math.floor(v);
+function roundTowardZero(v) {
+  return Math.trunc(v);
 }
 
 /**
  * Age adjustment: 0.5% per year of age difference, rounded to whole percents
- * (a .5 fraction rounds down — see roundHalfDown). Positive = comp older
+ * toward zero (a .5 fraction is dropped — see roundTowardZero). Positive = comp older
  * (inferior) → adjust up. Both ages are measured at the effective date, but
  * that reference year cancels out, so when both buildings have a yearBuilt the
  * gap is simply (subject yearBuilt − comp yearBuilt). Comps imported from the
@@ -457,7 +460,7 @@ export function defaultAgeAdjustment(subject, comp) {
   if (!subjYB) return 0;
   // Preferred basis: both yearBuilt values on the same reference — the
   // effective-date year cancels out, so the raw yearBuilt gap is exact.
-  if (comp.yearBuilt) return applyMateriality(roundHalfDown((subjYB - comp.yearBuilt) * 0.5));
+  if (comp.yearBuilt) return applyMateriality(roundTowardZero((subjYB - comp.yearBuilt) * 0.5));
   // Fallback basis: the comp carries only a stored age (repository import).
   // Measure the subject's age at the effective date (current year when unset)
   // and subtract the comp's age; both are "years old" so the units match.
@@ -466,7 +469,7 @@ export function defaultAgeAdjustment(subject, comp) {
   const effYear = subject?.property?.effectiveDate
     ? parseInt(String(subject.property.effectiveDate).slice(0, 4), 10)
     : new Date().getFullYear();
-  return applyMateriality(roundHalfDown(((effYear - subjYB) - compAgeVal) * 0.5));
+  return applyMateriality(roundTowardZero(((effYear - subjYB) - compAgeVal) * 0.5));
 }
 
 // Registry of autopopulated adjustments. Each entry: { label, compute(subject, comp) }.

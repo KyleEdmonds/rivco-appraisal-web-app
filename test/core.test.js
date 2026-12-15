@@ -469,7 +469,7 @@ test('applyMateriality suppresses sub-threshold suggestions and keeps material o
   assert.equal(applyMateriality('abc'), 0); // safe() coercion → 0
 });
 
-test('defaultAgeAdjustment is whole percents (0.5%/yr, .5 rounds down), positive when comp is older', () => {
+test('defaultAgeAdjustment is whole percents (0.5%/yr, .5 dropped toward zero), positive when comp is older', () => {
   const subject = makeData(); // yearBuilt 2000
   // Comp built 1980 → 20 yrs older → 20 * 0.5 = 10 (whole) → +10%.
   assert.equal(defaultAgeAdjustment(subject, { yearBuilt: 1980 }), 10);
@@ -477,15 +477,26 @@ test('defaultAgeAdjustment is whole percents (0.5%/yr, .5 rounds down), positive
   assert.equal(defaultAgeAdjustment(subject, { yearBuilt: 2010 }), -5);
   // Same year built → 0.
   assert.equal(defaultAgeAdjustment(subject, { yearBuilt: 2000 }), 0);
-  // Odd gap → X.5 rounds DOWN (floor) to a whole percent (never a .5 adjustment).
+  // Odd gap → X.5 loses the half toward zero, so both signs lose the same amount.
   // 11 yrs older → 5.5 → 5 (kept, >= 5% gate).
   assert.equal(defaultAgeAdjustment(subject, { yearBuilt: 1989 }), 5);
   // 13 yrs older → 6.5 → 6.
   assert.equal(defaultAgeAdjustment(subject, { yearBuilt: 1987 }), 6);
-  // 9 yrs younger → -4.5 → floor -5 → |−5| >= 5 → kept (floor rounds away from zero).
-  assert.equal(defaultAgeAdjustment(subject, { yearBuilt: 2009 }), -5);
-  // 11 yrs younger → -5.5 → floor -6 (kept).
-  assert.equal(defaultAgeAdjustment(subject, { yearBuilt: 2011 }), -6);
+  // 11 yrs younger → -5.5 → -5 (kept). Mirrors the 11-yr-older case above.
+  assert.equal(defaultAgeAdjustment(subject, { yearBuilt: 2011 }), -5);
+});
+
+test('age adjustment rounds toward zero, so the materiality gate sees the honest magnitude', () => {
+  const subject = makeData(); // yearBuilt 2000
+  // 9 yrs younger → -4.5 → -4, below the 5% gate → suppressed. Under the old
+  // Math.floor this became -5 and crossed the gate, suggesting an adjustment
+  // for a gap that is not material in either direction.
+  assert.equal(defaultAgeAdjustment(subject, { yearBuilt: 2009 }), 0);
+  // Symmetry: 9 yrs older → 4.5 → 4, also suppressed.
+  assert.equal(defaultAgeAdjustment(subject, { yearBuilt: 1991 }), 0);
+  // Symmetry: a 5.5% gap survives whichever way the comp is older.
+  assert.equal(defaultAgeAdjustment(subject, { yearBuilt: 1989 }), 5);
+  assert.equal(defaultAgeAdjustment(subject, { yearBuilt: 2011 }), -5);
 });
 
 test('defaultAgeAdjustment applies the 5% materiality gate', () => {
