@@ -1444,7 +1444,9 @@ function costarDiffRow(idx, f, choices, rerender) {
   const radio = (src) => el('input', {
     type: 'radio',
     name: `costar-src-${idx}-${f.field}`,
-    checked: pick === src,
+    // el() writes attributes, and a boolean attribute is present-or-absent —
+    // checked="false" would check the box. Omit it instead.
+    checked: pick === src ? '' : null,
     onchange: () => { choices.set(`${idx}|${f.field}`, src); rerender(); },
   }, src);
   return el('tr', { class: cls.trim() },
