@@ -1461,10 +1461,11 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
   align-items: center;
 }
 .sales-correlated .sc-left { font-size: 17px; font-weight: 600; color: #1e293b; }
-/* The indicated value is a rate × area product, so it carries cents. The bar
-   stacks the exact product over the whole-dollar figure the report carries
-   forward. The exact line is muted and small so the rounded figure stays the
-   top of the hierarchy; report.js drops it entirely when the two agree. */
+/* The indicated value is a rate × area product, so it carries cents, but an
+   indicated value is stated in round thousands. The bar stacks the exact product
+   over the nearest-$1,000 figure the report carries forward. The exact line is
+   muted and small so the rounded figure stays the top of the hierarchy;
+   report.js drops it entirely when the two agree. */
 .sales-correlated .sc-right {
   display: flex; flex-direction: column; align-items: flex-end; gap: 1px;
   font-size: 22px; font-weight: 800; color: var(--navy);

@@ -226,7 +226,13 @@ export function computeSales(data) {
   const effectiveSF = manualSF > 0 ? manualSF : correlatedSF;
   const valueBySales = manualTotal > 0 ? manualTotal : safe(effectiveSF * subjectSF);
   return {
-    valueBySales: round2(valueBySales),
+    // A rate x area product carries cents, but an indicated value is stated in
+    // round thousands. valueBySales is the figure every downstream consumer
+    // carries forward (reconciliation, appeal summary, portfolio rollup);
+    // exactValueBySales keeps the unrounded product for the sales sheet, which
+    // shows it over the rounded figure so nothing is quietly lost.
+    valueBySales: roundTo1000(valueBySales),
+    exactValueBySales: round2(valueBySales),
     count: comps.length,
     correlatedSF: round2(correlatedSF),
     subjectSF: round2(subjectSF),
@@ -475,7 +481,7 @@ const ZERO_COMPUTED = {
   landAcres: 0,
   cost: { costNewImprovements: 0, physicalDepreciation: 0, totalDepreciation: 0, depreciatedCost: 0, valueByCost: 0 },
   income: { totalPgi: 0, vcLoss: 0, effectiveGrossIncome: 0, operatingExpenses: 0, propertyTaxes: 0, overallRate: 0, netOperatingIncome: 0, valueByIncome: 0 },
-  sales: { valueBySales: 0, count: 0, correlatedSF: 0, subjectSF: 0 },
+  sales: { valueBySales: 0, exactValueBySales: 0, count: 0, correlatedSF: 0, subjectSF: 0 },
   totalAssessed: 0,
 };
 
@@ -504,7 +510,7 @@ export function computeAppraisal(data) {
 export function computePortfolioAggregate(parcels) {
   const list = Array.isArray(parcels) ? parcels : [];
   let totalSiteSqFt = 0, totalGfa = 0, totalLandValue = 0;
-  let totalCost = 0, totalIncome = 0, totalSales = 0, totalFinal = 0;
+  let totalCost = 0, totalIncome = 0, totalSales = 0, totalExactSales = 0, totalFinal = 0;
   for (const parcel of list) {
     if (!parcel) continue;
     totalSiteSqFt += safe(parcel.land?.siteAreaSqFt);
@@ -517,6 +523,7 @@ export function computePortfolioAggregate(parcels) {
     totalCost += safe(c.cost.valueByCost);
     totalIncome += safe(c.income.valueByIncome);
     totalSales += safe(c.sales.valueBySales);
+    totalExactSales += safe(c.sales.exactValueBySales);
     totalFinal += safe(c.totalAssessed);
   }
   return {
@@ -529,6 +536,7 @@ export function computePortfolioAggregate(parcels) {
     totalCostValue: round2(totalCost),
     totalIncomeValue: round2(totalIncome),
     totalSalesValue: round2(totalSales),
+    totalExactSalesValue: round2(totalExactSales),
     totalFinalValue: round2(totalFinal),
   };
 }

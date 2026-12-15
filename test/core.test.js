@@ -177,6 +177,26 @@ test('computeSales correlates adjusted $/SF to the subject (and counts comps)', 
   assert.equal(r.subjectSF, 1000);
 });
 
+test('computeSales states the indicated value in round thousands', () => {
+  // 123.45 $/SF x 2,345 SF = $289,490.25 -> $289,000 carried forward, with the
+  // exact product kept alongside it for the sales sheet.
+  const data = makeData({
+    improvements: { primary: { grossFloorArea: 2345, unitCost: 100, yearBuilt: 2000 }, outbuildings: [] },
+    sales: { comparables: [makeComp({ buildingArea: 1000, price: 123450 })] },
+  });
+  const r = computeSales(data);
+  assert.equal(r.exactValueBySales, 289490.25);
+  assert.equal(r.valueBySales, 289000);
+  assert.ok(r.valueBySales % 1000 === 0, 'the carried-forward figure is a round thousand');
+});
+
+test('a typed total is rounded to the nearest thousand like a derived one', () => {
+  const data = makeData({ sales: { finalValue: 500437, subjectFinalValue: 0 } });
+  const r = computeSales(data);
+  assert.equal(r.exactValueBySales, 500437);
+  assert.equal(r.valueBySales, 500000);
+});
+
 test('computeSales applies net comparability adjustments', () => {
   const data = makeData({
     sales: { comparables: [makeComp({ buildingArea: 1000, price: 100000, adj: { adjMarketConditions: 10, adjConditionOfSale: -5 } })] },

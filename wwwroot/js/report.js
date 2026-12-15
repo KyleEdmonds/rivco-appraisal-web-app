@@ -6,7 +6,7 @@
 // ---------------------------------------------------------------------------
 import {
   el, refreshTopBar, state, computeAppraisal, hasCostData, hasIncomeData,
-  fmtCurrency, fmtCurrencyExact, fmtCurrencyRounded, fmtNumber, fmtPct, fmtAcresNum, titleCase, normalizeCity, fmtDate, fmtDateMDY, todayISO,
+  fmtCurrency, fmtCurrencyExact, fmtCurrencyRounded, roundTo1000, fmtNumber, fmtPct, fmtAcresNum, titleCase, normalizeCity, fmtDate, fmtDateMDY, todayISO,
   generateReconciliationNarrative,
   resolveSubjectPhotoUrls, resolveCoverPhotoUrl, resolveCompPhotoUrls, photoImg,
   computePortfolioAggregate, reportMode, effectiveAge,
@@ -879,11 +879,11 @@ function salesSheet(d, comp) {
   // correlated-value line stay in lockstep with the displayed total.
   const manualTotal = Number(s.finalValue) || 0;
   const manualSF = Number(s.subjectFinalValue) || 0;
-  // The indicated value is a rate × area product, so it carries cents. The bar
-  // below shows the exact product and the whole-dollar figure the report carries
-  // forward; when a total was typed directly the two are identical and the exact
-  // line is dropped rather than repeated.
-  let exactTotal, corrLabel, subjectFinalBasis;
+  // The indicated value is a rate × area product, so it carries cents, but an
+  // indicated value is stated in round thousands. The bar shows the exact
+  // product over the rounded figure the report carries forward; when the two
+  // agree the exact line is dropped rather than repeated.
+  let exactTotal, totalSales, corrLabel, subjectFinalBasis;
   if (isVacant) {
     const validLand = compValues.filter((v) => v.adjLandSF > 0);
     const computedLandSF = validLand.length > 0
@@ -892,19 +892,20 @@ function salesSheet(d, comp) {
     const corrLandSF = manualSF > 0 ? manualSF : computedLandSF;
     // A positive total-$ override is used directly; otherwise $/land SF × site area.
     exactTotal = manualTotal > 0 ? manualTotal : corrLandSF * subjectSiteSqFt;
+    totalSales = roundTo1000(exactTotal);
     // Back out the implied $/land SF so the correlated-value line and the
     // FINAL-row Subject cell stay consistent with the displayed total.
     const basisSF = subjectSiteSqFt > 0 ? exactTotal / subjectSiteSqFt : corrLandSF;
     corrLabel = `SUBJECT CORRELATED VALUE: $${basisSF.toFixed(2)}/land SF × ${fmtNumber(subjectSiteSqFt)} SF`;
     subjectFinalBasis = basisSF > 0 ? basisSF.toFixed(2) : '';
   } else {
-    exactTotal = isPf ? agg.totalSalesValue : comp.sales.valueBySales;
+    exactTotal = isPf ? agg.totalExactSalesValue : comp.sales.exactValueBySales;
+    totalSales = isPf ? agg.totalSalesValue : comp.sales.valueBySales;
     const corrSF = subjectSF > 0 ? exactTotal / subjectSF : comp.sales.correlatedSF;
     corrLabel = `SUBJECT CORRELATED VALUE: $${corrSF.toFixed(2)}/SF × ${fmtNumber(subjectSF)} SF`;
     subjectFinalBasis = corrSF > 0 ? corrSF.toFixed(2) : '';
   }
-  const totalSales = Math.round(exactTotal);
-  const showExact = Math.abs(exactTotal - totalSales) >= 0.005;
+  const showExact = Math.abs(exactTotal - totalSales) >= 0.5;
   bodyRows.push(
     row('COMPARABILITY ADJUSTMENTS (%)', null, [], { section: true }),
     ...adjRows,
