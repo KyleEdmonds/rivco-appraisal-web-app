@@ -1382,11 +1382,45 @@ function archivePerUnit(r) {
   return '—';
 }
 
+// In-page confirmation dialog. confirm() is auto-cancelled in this browser, so
+// destructive actions cannot rely on it — but skipping it entirely made a single
+// click destroy an appraisal. Resolves true only when the user confirms.
+function confirmDialog(message, { title = 'Confirm', confirmLabel = 'Confirm', danger = false } = {}) {
+  return new Promise((resolve) => {
+    const cancel = el('button', { class: 'btn tiny' }, 'Cancel');
+    const ok = el('button', { class: `btn tiny${danger ? ' danger' : ''}` }, confirmLabel);
+    const panel = el('div', { class: 'overlay-panel confirm-panel' }, [
+      el('div', { class: 'overlay-head' }, el('h2', {}, title)),
+      el('div', { class: 'confirm-body' }, message),
+      el('div', { class: 'confirm-actions' }, [cancel, ok]),
+    ]);
+    const backdrop = el('div', { class: 'overlay-backdrop' }, panel);
+    const done = (v) => {
+      backdrop.remove();
+      document.removeEventListener('keydown', onKey);
+      resolve(v);
+    };
+    // Escape cancels. Enter is deliberately not handled: the Delete button takes
+    // focus, and a global Enter shortcut would also fire when Cancel is focused.
+    const onKey = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); done(false); }
+    };
+    cancel.onclick = () => done(false);
+    ok.onclick = () => done(true);
+    backdrop.onclick = (e) => { if (e.target === backdrop) done(false); };
+    document.addEventListener('keydown', onKey);
+    document.body.append(backdrop);
+    ok.focus();
+  });
+}
+
 // Delete a WIP appraisal from the server, then refresh the archive list.
-// No confirm() dialog: it is unreliable in this browser (auto-cancelled), which
-// made the button appear to do nothing. The button is an explicit, clearly
-// labeled destructive action, so it deletes on a single click.
 async function deleteWip(r) {
+  const ok = await confirmDialog(
+    `Delete the WIP appraisal for ${r.apn || 'this parcel'}? This cannot be undone.`
+    + (r.address ? `\n${r.address}` : ''),
+    { title: 'Delete WIP appraisal', confirmLabel: 'Delete', danger: true });
+  if (!ok) return;
   try {
     await api.deleteAppraisal(r.id);
     toast('WIP appraisal deleted.');

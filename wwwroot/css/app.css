@@ -2020,6 +2020,11 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
 .overlay-head .x { background: none; border: 0; color: #94a3b8; font-size: 16px; cursor: pointer; }
 .overlay-head .x:hover { color: #fff; }
 .overlay-body { overflow-y: auto; padding: 12px; }
+
+/* --- in-page confirm dialog (confirm() is auto-cancelled in this browser) --- */
+.confirm-panel { width: min(420px, 92vw); }
+.confirm-body { padding: 16px 14px; font-size: 12px; line-height: 1.5; white-space: pre-line; }
+.confirm-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 0 14px 14px; }
 .list-table { width: 100%; border-collapse: collapse; font-size: 11px; }
 .list-table th {
   background: var(--navy);
