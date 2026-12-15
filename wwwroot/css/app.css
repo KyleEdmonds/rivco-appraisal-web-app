@@ -1432,9 +1432,13 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
 
 /* --- sales comparison sheet: exactly one letter page -----------------------
    The sheet is pinned to 1056px (8.5×11in at 96dpi) so it can never spill onto
-   a second page, and the body is a flex column so the grid absorbs whatever
-   vertical space is left over — a table distributes its extra height across
-   its rows, so the page reads as full rather than half-empty.
+   a second page, and the sales block is a flex column so the grid absorbs
+   whatever vertical space is left over — a table distributes its extra height
+   across its rows, so the page reads as full rather than half-empty.
+
+   The flex column sits on .sales-sheet rather than on .sheet-body: salesSheet()
+   wraps its parts in that one div, so a column on the body would only ever have
+   a single anonymous child to lay out and the grid would never be flexed.
 
    A full comparable set (~34 rows plus the photo strip, the correlated-value
    bar, the conclusion and the remarks) does not fit a letter page at the
@@ -1448,6 +1452,7 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
    editable grid in the left pane keeps its roomier spacing. */
 .sheet.sheet-sales { height: 1056px; overflow: hidden; }
 .sheet.sheet-sales .sheet-body { display: flex; flex-direction: column; min-height: 0; padding: 10px 28px; }
+.sheet.sheet-sales .sales-sheet { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
 .sheet.sheet-sales .sales-grid-wrap { flex: 1 1 auto; min-height: 0; overflow: hidden; }
 .sheet.sheet-sales .sales-grid { height: 100%; font-size: calc(13px * var(--sf, 1)); }
 .sheet.sheet-sales .sheet-h { font-size: calc(13px * var(--sf, 1)); padding-bottom: calc(3px * var(--sf, 1)); margin: 0 0 calc(7px * var(--sf, 1)); }

@@ -717,7 +717,7 @@ function salesSheet(d, comp) {
     salesNarrative = sentences.join(' ');
   }
 
-  return el('div', {},
+  return el('div', { class: 'sales-sheet' },
     heading('Sales Comparison Approach'),
     el('div', { class: 'sales-grid-wrap' }, table),
     el('div', { class: 'sales-correlated' },
@@ -1504,17 +1504,21 @@ function fitSalesGrid() {
   // height:100% would mask the very overflow being looked for.
   table.style.height = 'auto';
   const fits = () => table.offsetHeight <= wrap.clientHeight * 0.97;
+  const set = (v) => sheet.style.setProperty('--sf', v.toFixed(3));
   if (!fits()) {
+    // Shrinking the grid also shrinks the chrome above it, which hands the wrap
+    // back more room, so the fit is not a simple ratio — search it. The loop runs
+    // a fixed number of times rather than stopping when lo fits: halving the gap
+    // from 1 down to SF_MIN takes 8 steps to resolve, and bailing out early would
+    // strand the grid at whatever the first midpoint that happened to fit was.
+    set(1);
     let lo = SF_MIN, hi = 1;
-    sheet.style.setProperty('--sf', '1');
-    if (!fits()) {
-      for (let i = 0; i < 6 && !fits(); i += 1) {
-        const mid = (lo + hi) / 2;
-        sheet.style.setProperty('--sf', mid.toFixed(3));
-        if (fits()) lo = mid; else hi = mid;
-      }
-      sheet.style.setProperty('--sf', lo.toFixed(3));
+    for (let i = 0; i < 8; i += 1) {
+      const mid = (lo + hi) / 2;
+      set(mid);
+      if (fits()) lo = mid; else hi = mid;
     }
+    set(lo);
   }
   // Stretch the grid over whatever the body has left over: a table distributes
   // extra height across its rows, so the page reads as full instead of trailing
