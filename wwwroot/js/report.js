@@ -1287,8 +1287,8 @@ function compDetailSheets(d) {
 }
 
 // Map of Comparable Sales: a static composite image in legacy assessor-packet
-// style: road-map base, colored parcel outlines (red = subject, blue = comps),
-// numbered badges, de-collided label pills, north arrow, and scale bar.
+// style: road-map base, numbered dome badges in ROYGBIV order, north arrow, and
+// scale bar.
 // Parcels with a county APN use their geometry; address-only comps are
 // geocoded through /api/geocode and drawn as dots. Auto-regenerates on every
 // report render (cached by item list). If nothing resolves, the Locations

@@ -495,8 +495,7 @@ export async function compositeRings(ringsByApn, { padding = 0.4, baseWidth = 12
 // point } — the subject first, comps numbered 1..N. Unlike the satellite GIS
 // photo composite, this draws a Google Static Maps road base (via the
 // /api/staticmap proxy; ArcGIS street tiles are the offline fallback) with
-// packet chrome: colored parcel outlines, numbered dome badges, a north arrow,
-// and a scale bar.
+// packet chrome: numbered dome badges, a north arrow, and a scale bar.
 //
 // One ROYGBIV color per entry, indexed by the entry's own number (subject = 0 =
 // red, comp 1 = orange, …), so a pin's color says which comp it is without a
@@ -523,10 +522,6 @@ function shadeHex(hex, amt) {
   const ch = [(v >> 16) & 255, (v >> 8) & 255, v & 255].map((c) =>
     Math.round(amt >= 0 ? c + (255 - c) * amt : c * (1 + amt)));
   return `rgb(${ch[0]},${ch[1]},${ch[2]})`;
-}
-function hexAlpha(hex, a) {
-  const v = parseInt(hex.slice(1), 16);
-  return `rgba(${(v >> 16) & 255},${(v >> 8) & 255},${v & 255},${a})`;
 }
 const PACKET_INK = '#0f172a';
 
@@ -598,35 +593,16 @@ export async function compositePacketMap(entries, { padding = 0.1, baseWidth = 1
     const mx = mercX(lng), my = mercY(lat);
     return [(mx - xmin) / (xmax - xmin) * W, (ymax - my) / (ymax - ymin) * H];
   };
-  // Parcel outlines first, in the entry's own color, under the badges. The fill
-  // is deliberately faint — seven hues at full strength would fight the basemap
-  // for attention, and the outline plus the badge carry the identification.
-  for (const e of usable) {
-    if (!e.rings || e.rings.length === 0) continue;
-    const hex = packetPinColor(e.n);
-    for (const ring of e.rings) {
-      const pts = ring.map(Pt);
-      if (pts.length < 3) continue;
-      ctx.beginPath();
-      ctx.moveTo(pts[0][0], pts[0][1]);
-      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
-      ctx.closePath();
-      ctx.fillStyle = hexAlpha(hex, 0.22);
-      ctx.fill();
-      ctx.strokeStyle = hex;
-      ctx.lineWidth = 4;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      ctx.stroke();
-    }
-  }
-
   // Numbered badge per entry (no text labels — the parcel table on the sheet
   // carries the APNs). Badge anchor: the parcel's pole of inaccessibility
   // (visual center), or the geocoded point for address-only comps (drawn as a
-  // dot in the entry color). Sizes are generous because a county-wide comp
-  // packet frames at a low zoom (~10) where the parcels themselves are
-  // sub-pixel — the badges carry the location read.
+  // dot in the entry color).
+  //
+  // There is deliberately no parcel outline. A county-wide comp packet frames at
+  // a low zoom (~10) where a parcel measures a few pixels across, so the badge
+  // that sits on it covers the outline completely — measured on a real render,
+  // the only pixels in the composite matching a pin color were the badge cores.
+  // The badge is the location read; sizes are generous for that reason.
   const badgeR = Math.max(14, W * 0.019);
   const anchors = usable.map((e) => {
     if (e.point) return { e, c: [e.point.lng, e.point.lat], dot: true };
