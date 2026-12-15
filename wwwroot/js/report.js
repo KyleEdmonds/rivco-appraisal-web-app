@@ -1293,6 +1293,36 @@ function compDetailSheets(d) {
 // geocoded through /api/geocode and drawn as dots. Auto-regenerates on every
 // report render (cached by item list). If nothing resolves, the Locations
 // table below still lists every parcel.
+// The Map sheet is a masthead + body + footer inside a 1056px page, and the map
+// composite takes a fixed 421px of the body at its 1200x675 aspect. What is left
+// for the Locations table is 427px — measured by sweeping --loc-thumb and
+// finding the last value with no page-2 spill (_verify/locthumb-sweep.mjs), not
+// added up from the box model, which is 6px optimistic about borders.
+//
+// The table is one row per parcel, so the thumbnail height is solved for rather
+// than fixed: each row takes an equal share of what is left after the header row
+// and the cell's padding + borders. The ceiling stops a two-comp report from
+// rendering a thumbnail taller than the map above it.
+//
+// There is deliberately no floor below the budget. An earlier version clamped to
+// 24px so a long list would stay readable, but that clamp outranked the budget
+// and pushed a 16-row sheet 107px onto page 2 — the one thing this sheet must
+// never do. Shrinking the photo to a sliver is the correct failure mode; a
+// second page is not.
+//
+// Below a 16px thumbnail the row stops being photo-driven and is held up by its
+// own text at a measured 25px, so the budget stops buying anything: 15 rows is
+// the ceiling (388 / 25), and 16 cannot fit at this font size no matter how
+// small the photo gets. That is 14 comps, well past any real report.
+const LOC_TABLE_BUDGET = 427;
+const LOC_HEADER_PX = 39;
+const LOC_ROW_CHROME = 7;
+const LOC_THUMB_MAX = 88;
+function locThumbPx(n) {
+  const per = Math.floor((LOC_TABLE_BUDGET - LOC_HEADER_PX) / Math.max(1, n));
+  return Math.max(0, Math.min(LOC_THUMB_MAX, per - LOC_ROW_CHROME));
+}
+
 function mapSheet(d) {
   const p = d.property;
   const comps = d.sales.comparables || [];
@@ -1317,12 +1347,17 @@ function mapSheet(d) {
   } else {
     img.replaceChildren(el('div', { class: 'img-cap' }, 'No map — set parcel numbers or addresses'));
   }
-  // Locations: a bare transposed table — one column per parcel (Subject first,
-  // then Comparable 1..N) with a leading label column (Photo / Parcel # /
-  // Address / Distance from Subject). Each column reads as a single card next
-  // to the numbered map pins above it (same left→right order as the sales
-  // grid). The distance row is filled asynchronously from the same resolved
-  // anchors the map pins use.
+  // Locations: one row per parcel (Subject first, then Comparable 1..N) with
+  // the photo in a narrow leading column. The previous layout was transposed —
+  // a column per parcel — which read as a row of cards but spent the sheet's
+  // width on five thumbnails and wrapped every address over two lines. Rows
+  // give the address the full remaining width on one line and let the photo
+  // column stay narrow.
+  //
+  // The cost is that the table now grows with the comp count instead of staying
+  // one fixed card height, so the thumbnail height is solved for rather than
+  // fixed: LOC_BUDGET is the sheet's measured room below the map image, and the
+  // thumbnails take whatever each row can afford out of it.
   const subjPhotos = resolveSubjectPhotoUrls(d);
   const locAddr = (addr, city) => [titleCase(addr), normalizeCity(city)].filter(Boolean).join(', ') || '—';
   const thumbCell = (url, alt) => el('td', { class: 'loc-cell-thumb' },
@@ -1340,41 +1375,30 @@ function mapSheet(d) {
       alt: `Comp ${i + 1}`,
     })),
   ];
-  // The subject column stays blank: its distance from itself is always 0.0 and
-  // only adds noise. The cell still exists so the fill below can index by
-  // column position.
-  const distRow = el('tr', {},
-    el('th', { class: 'loc-rowk', scope: 'row' }, 'Distance from Subject'),
-    ...locCols.map((c, i) => el('td', { class: 'loc-dist' }, i === 0 ? '' : '—')),
-  );
-  const locTable = el('table', { class: 'report-table loc-grid' },
+  const locTable = el('table', { class: 'report-table loc-grid', style: `--loc-thumb: ${locThumbPx(locCols.length)}px` },
     el('thead', {}, el('tr', {},
-      el('th', { class: 'loc-rowk' }),
-      ...locCols.map((c) => el('th', {}, c.label)),
+      el('th', { class: 'loc-rowk' }, 'Parcel'),
+      el('th', { class: 'loc-col-photo' }, 'Photo'),
+      el('th', { class: 'loc-col-apn' }, 'Parcel #'),
+      el('th', {}, 'Address'),
+      el('th', { class: 'loc-col-dist' }, 'Distance from Subject'),
     )),
-    el('tbody', {},
-      el('tr', {},
-        el('th', { class: 'loc-rowk', scope: 'row' }, 'Photo'),
-        ...locCols.map((c) => thumbCell(c.photo, c.alt)),
-      ),
-      el('tr', {},
-        el('th', { class: 'loc-rowk', scope: 'row' }, 'Parcel #'),
-        ...locCols.map((c) => el('td', { class: 'loc-apn' }, c.apn || '—')),
-      ),
-      el('tr', {},
-        el('th', { class: 'loc-rowk', scope: 'row' }, 'Address'),
-        ...locCols.map((c) => el('td', { class: 'loc-addr' }, c.addr)),
-      ),
-      distRow,
-    ),
+    el('tbody', {}, ...locCols.map((c, i) => el('tr', {},
+      el('th', { class: 'loc-rowk', scope: 'row' }, c.label),
+      thumbCell(c.photo, c.alt),
+      el('td', { class: 'loc-apn' }, c.apn || '—'),
+      el('td', { class: 'loc-addr' }, c.addr),
+      // The subject's distance from itself is always 0.0 and only adds noise.
+      el('td', { class: 'loc-dist' }, i === 0 ? '' : '—'),
+    ))),
   );
-  // Fill the distance row once the subject + comp anchors resolve (same
+  // Fill the distance column once the subject + comp anchors resolve (same
   // geometry/geocode path the map pins use). Guarded by isConnected so a
   // re-render that replaced this table never gets a stale write.
   salesDistancesMiles(items)
     .then((miles) => {
-      if (!distRow.isConnected || !Array.isArray(miles)) return;
-      const cells = distRow.querySelectorAll('td.loc-dist');
+      if (!locTable.isConnected || !Array.isArray(miles)) return;
+      const cells = locTable.querySelectorAll('tbody td.loc-dist');
       miles.forEach((mi, i) => {
         if (i === 0) return;
         const cell = cells[i];

@@ -1989,30 +1989,39 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
 .cov-photo-empty { border-style: dashed; }
 .cov-photo-ph { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; font-size: 12px; color: var(--muted-2); letter-spacing: 0.08em; text-transform: uppercase; }
 
-/* Locations table (Map of Comparable Sales sheet): a bare transposed table —
-   one column per parcel (Subject first, then Comparable 1..N) with a leading
-   label column (Photo / Parcel # / Address / Distance from Subject). Each
-   column reads as a single card next to the numbered map pins above it. Fixed
-   layout keeps columns even at any comp count; the compact card height (vs. one
-   tall row per parcel) keeps the map sheet on one page. */
+/* Locations table (Map of Comparable Sales sheet): one row per parcel — Subject
+   first, then Comparable 1..N — with the photo in a narrow leading column. The
+   previous layout was transposed (a column per parcel), which spent the sheet's
+   width on five thumbnails and wrapped every address over two lines.
+
+   The trade is that the table now grows with the comp count instead of holding
+   one fixed card height, so the thumbnail height is solved per render by
+   locThumbPx() in report.js rather than fixed here: each row takes whatever it
+   can afford out of the sheet's remaining room, which is what keeps the sheet
+   on one page at any comp count. */
 .loc-grid { table-layout: fixed; font-size: 13px; }
-.loc-grid th { text-align: center; font-size: 11px; }
-.loc-grid td { text-align: center; padding: 3px 5px; }
-/* Column + row headers carry the navy bar that used to head the Locations box,
-   so the table keeps its own visual anchor without the surrounding box. */
-.loc-grid thead th, .loc-grid th.loc-rowk {
+.loc-grid td { padding: 3px 6px; vertical-align: middle; }
+.loc-grid thead th {
   background: var(--navy); color: #fff; border-color: var(--navy);
+  font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase;
 }
-/* The label column needs an explicit width: under table-layout: fixed a
-   width: 1% column collapses and nowrap labels overflow into the parcel
-   cells. 118px fits "Distance from Subject" wrapped over two lines. */
-.loc-rowk { text-align: left; white-space: normal; font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; width: 118px; padding: 3px 6px 3px 2px; }
+/* Row labels stay light. The transposed table painted navy down the label
+   column as well as across the header row, which made an L-shaped slab heavier
+   than the data it was anchoring. */
+.loc-grid tbody th.loc-rowk {
+  background: var(--bg-soft); color: var(--navy); border-color: var(--line-strong);
+  font-size: 12px; white-space: nowrap;
+}
+.loc-rowk { width: 118px; padding: 3px 6px 3px 8px; }
+.loc-col-photo { width: 132px; }
+.loc-col-apn { width: 104px; }
+.loc-col-dist { width: 104px; }
 .loc-apn { font-variant-numeric: tabular-nums; }
 .loc-addr { overflow-wrap: anywhere; }
 .loc-dist { font-variant-numeric: tabular-nums; white-space: nowrap; }
-.loc-cell-thumb { padding: 4px; }
-.loc-cell-thumb img { width: 100%; height: 72px; object-fit: cover; display: block; border: 1px solid var(--navy); }
-.loc-cell-thumb .loc-thumb-ph { height: 72px; display: flex; align-items: center; justify-content: center; font-size: 11px; color: var(--muted-2); letter-spacing: 0.06em; text-transform: uppercase; border: 1px dashed var(--navy); }
+.loc-cell-thumb { padding: 5px; }
+.loc-cell-thumb img { width: 100%; height: var(--loc-thumb, 72px); object-fit: cover; display: block; border: 1px solid var(--navy); }
+.loc-cell-thumb .loc-thumb-ph { height: var(--loc-thumb, 72px); display: flex; align-items: center; justify-content: center; font-size: 11px; color: var(--muted-2); letter-spacing: 0.06em; text-transform: uppercase; border: 1px dashed var(--navy); }
 
 /* Sales grid thumbnail row (after the Parcel # row): shows the first image from
    each parcel's respective report page (subject = subject sheet, comps = detail
