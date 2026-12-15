@@ -324,6 +324,36 @@ test('report appeal: occupant feeds the subject property paragraph', () => {
   assert.ok(text.includes('IT asset disposition'), "occupant's business named");
 });
 
+test('report appeal: narrative quotes the last sale with a per-sqft figure', () => {
+  const d = mkAppeal({});
+  d.improvements.primary.grossFloorArea = 48336;
+  d.property.saleDate = '2022-03-03';
+  d.property.salePrice = 15300000;
+  state.data = d;
+  renderReport();
+  const nar = sectionOf([...root.children].filter((c) => c._cls.includes('sheet-scale')), 'narrative');
+  const text = textOf(nar);
+  assert.ok(text.includes('last sold on 03/03/2022 for $15,300,000'), 'date and price quoted');
+  assert.ok(text.includes('$317/Sq. Ft.'), 'price per sqft derived from the building area');
+});
+
+test('report appeal: no last-sale sentence without both a date and a price', () => {
+  const d = mkAppeal({});
+  d.property.saleDate = '2022-03-03';
+  state.data = d;
+  renderReport();
+  const nar = sectionOf([...root.children].filter((c) => c._cls.includes('sheet-scale')), 'narrative');
+  assert.ok(!textOf(nar).includes('last sold'), 'date alone does not trigger the sentence');
+});
+
+test('report appeal: conclusion names the tax year', () => {
+  const d = mkAppeal({});
+  state.data = d;
+  renderReport();
+  const nar = sectionOf([...root.children].filter((c) => c._cls.includes('sheet-scale')), 'narrative');
+  assert.ok(textOf(nar).includes('reduction for the 2025/2026 tax year'), 'tax year named');
+});
+
 test('report: non-appeal cases render no overview or narrative sheet', () => {
   const d = mk({});
   state.data = d;

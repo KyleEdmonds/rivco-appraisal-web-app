@@ -6,7 +6,7 @@
 // ---------------------------------------------------------------------------
 import {
   el, refreshTopBar, state, computeAppraisal, hasCostData, hasIncomeData,
-  fmtCurrency, fmtCurrencyRounded, fmtNumber, fmtPct, fmtAcresNum, titleCase, normalizeCity, fmtDate, todayISO,
+  fmtCurrency, fmtCurrencyRounded, fmtNumber, fmtPct, fmtAcresNum, titleCase, normalizeCity, fmtDate, fmtDateMDY, todayISO,
   generateReconciliationNarrative,
   resolveSubjectPhotoUrls, resolveCoverPhotoUrl, resolveCompPhotoUrls, photoImg,
   computePortfolioAggregate, reportMode, effectiveAge,
@@ -481,10 +481,17 @@ function narrativeSheet(d, comp) {
       : 'a parcel of land';
     const age = b.yearBuilt > 0 ? ` built in ${b.yearBuilt}` : '';
     const where = address ? ` located at ${address}` : '';
+    const sale = Number(p.salePrice) || 0;
+    const lastSold = p.saleDate && sale > 0
+      ? `The subject property was last sold on ${fmtDateMDY(p.saleDate)} for ${fmtCurrency(sale)}`
+        + (gfa > 0 ? `, or ${fmtCurrency(Math.round(sale / gfa))}/Sq. Ft.` : '')
+        + '.'
+      : '';
     subjectParas.push([
       `The subject property is ${size}${age}${where}.`,
       p.intersection ? `The nearest major intersection is ${p.intersection}.` : '',
       b.condition ? `The subject property is in ${b.condition.toLowerCase()} condition.` : '',
+      lastSold,
       l.acres > 0 ? `The site comprises ${fmtAcresNum(l.acres)} acres.` : '',
     ].filter(Boolean).join(' '));
     if (n.occupant) {
@@ -507,7 +514,10 @@ function narrativeSheet(d, comp) {
     approachRow('Sales Comparison Approach:', salesValue),
   );
 
-  const conclusion = n.conclusionOverride || 'The Assessor’s Office has given careful consideration to the approaches to the value that have been used in this appraisal and has determined a reasonable and reliable indication of fair market value for the subject property. Therefore, the Assessor’s Office recommends a reduction for the tax year.';
+  const conclusion = n.conclusionOverride || [
+    'The Assessor’s Office has given careful consideration to the approaches to the value that have been used in this appraisal and has determined a reasonable and reliable indication of fair market value for the subject property.',
+    `Therefore, the Assessor’s Office recommends a reduction for the ${p.taxYear || 'current'} tax year.`,
+  ].join(' ');
 
   return el('div', { class: 'ap-narrative' },
     el('h1', { class: 'ap-page-title' }, 'Appraisal Narrative'),

@@ -613,6 +613,10 @@ export function createEmptyParcel(apn) {
       reportDate: todayISO(), appraiser: '', appraiserLicense: '', reportType: '',
       purpose: '', client: '',
       transferDocumentNumber: '', ratioCode: '', salePrice: 0,
+      // Date of the subject's own last arm's-length sale. The appeal narrative
+      // quotes it ("last sold on ... for ..."); the transfer cover quotes the
+      // price alone.
+      saleDate: '',
       appraiserId: '', section: '', appraiserNotes: '',
       caseType: 'transfer',
       taxYear: '', stipulationDate: '', // appeal / stipulation case metadata

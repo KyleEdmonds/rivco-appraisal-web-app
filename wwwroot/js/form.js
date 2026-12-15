@@ -2730,6 +2730,11 @@ function overviewTab() {
         textField('APN', 'property.apn'),
         textField('Intersection', 'property.intersection'),
       ),
+      el('div', { class: 'field-grid c2' },
+        numField('Last Sale Price', 'property.salePrice', { prefix: '$' }),
+        textField('Last Sale Date', 'property.saleDate', { type: 'date' }),
+      ),
+      el('div', { class: 'field-note' }, 'Both feed the narrative’s “last sold on … for …” sentence.'),
       areaField('Legal Description', 'property.legalDescription', 2),
     ),
   ];
