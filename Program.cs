@@ -274,7 +274,16 @@ app.MapDelete("/api/appraisals/{id}", (string id) =>
     cmd.CommandText = "DELETE FROM appraisals WHERE id = $id";
     cmd.Parameters.AddWithValue("$id", id);
     var n = cmd.ExecuteNonQuery();
-    return n == 0 ? Results.NotFound() : Results.Ok(new { deleted = id });
+    if (n == 0) return Results.NotFound();
+    // Comps carry their own snapshot, so they outlive the source — but drop the
+    // link so the archive doesn't point Open at a row that no longer exists.
+    using (var unlink = conn.CreateCommand())
+    {
+        unlink.CommandText = "UPDATE permanent_comps SET source_appraisal_id = '' WHERE source_appraisal_id = $id";
+        unlink.Parameters.AddWithValue("$id", id);
+        unlink.ExecuteNonQuery();
+    }
+    return Results.Ok(new { deleted = id });
 });
 
 
@@ -288,7 +297,14 @@ app.MapGet("/api/permanent-comps", () =>
 {
     using var conn = Open();
     using var cmd = conn.CreateCommand();
-    cmd.CommandText = "SELECT source_appraisal_id, data FROM permanent_comps ORDER BY created_at DESC";
+    // The source document can be deleted while its comp survives, so only
+    // expose the link when the appraisal still exists — otherwise the archive
+    // offers an Open button that 404s.
+    cmd.CommandText = """
+        SELECT CASE WHEN a.id IS NULL THEN '' ELSE p.source_appraisal_id END, p.data
+        FROM permanent_comps p LEFT JOIN appraisals a ON a.id = p.source_appraisal_id
+        ORDER BY p.created_at DESC
+        """;
     using var reader = cmd.ExecuteReader();
     var list = new List<CompRecord>();
     while (reader.Read())
@@ -319,6 +335,8 @@ app.MapPost("/api/finalize", async (HttpContext ctx) =>
     var contentHash = CompFingerprint(comp);
 
     using var conn = Open();
+    var src = Str(body?["appraisalId"]) ?? "";
+    string? dedupId = null;
     using (var cmd = conn.CreateCommand())
     {
         cmd.CommandText = "SELECT id, data FROM permanent_comps WHERE apn = $apn";
@@ -328,8 +346,25 @@ app.MapPost("/api/finalize", async (HttpContext ctx) =>
         {
             var existing = AppraisalJson.DeserializeComp(reader.GetString(1));
             if (existing is not null && CompFingerprint(existing) == contentHash)
-                return Results.Ok(new { success = true, deduplicated = true, existingId = reader.GetString(0), contentHash });
+            {
+                dedupId = reader.GetString(0);
+                break;
+            }
         }
+    }
+    if (dedupId is not null)
+    {
+        // Re-point the archive at the appraisal just finalized. The earlier
+        // source may since have been deleted, which would leave Open dangling.
+        if (src.Length > 0)
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "UPDATE permanent_comps SET source_appraisal_id = $src WHERE id = $id";
+            cmd.Parameters.AddWithValue("$src", src);
+            cmd.Parameters.AddWithValue("$id", dedupId);
+            cmd.ExecuteNonQuery();
+        }
+        return Results.Ok(new { success = true, deduplicated = true, existingId = dedupId, contentHash });
     }
 
     var id = Guid.NewGuid().ToString("N");
@@ -346,7 +381,7 @@ app.MapPost("/api/finalize", async (HttpContext ctx) =>
         cmd.Parameters.AddWithValue("$saleDate", now.Length >= 10 ? now[..10] : now);
         cmd.Parameters.AddWithValue("$price", finalValue ?? 0);
         cmd.Parameters.AddWithValue("$hash", contentHash);
-        cmd.Parameters.AddWithValue("$src", Str(body?["appraisalId"]) ?? "");
+        cmd.Parameters.AddWithValue("$src", src);
         cmd.Parameters.AddWithValue("$data", AppraisalJson.SerializeComp(comp));
         cmd.Parameters.AddWithValue("$now", now);
         cmd.ExecuteNonQuery();
