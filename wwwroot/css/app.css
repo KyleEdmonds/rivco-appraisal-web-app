@@ -2281,25 +2281,6 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
      control; the map box itself prints as-is (tiles are real <img> DOM). */
   .comp-map-loading { display: none !important; }
   .comp-map-leaflet .leaflet-control-zoom { display: none !important; }
-  /* Print-only: tighten the sales comparison sheet so the worst-case (~34-row)
-     grid PLUS the correlated-value bar, conclusion narrative and remarks all fit
-     exactly one letter page. The on-screen preview keeps its roomier spacing —
-     this only applies when printing / exporting to PDF. */
-  .sales-grid { font-size: 11px; }
-  .sales-grid thead th { padding: 3px 6px; font-size: 11px; }
-  .sales-grid td { padding: 1px 6px; font-size: 11px; }
-  .sales-grid td.row-label { font-size: 11px; }
-  .sales-grid tr.section-row td { padding: 2px 6px; font-size: 11px; }
-  /* Thumbnail row: shrink the 80px photos so the grid + notes stay on one page. */
-  .thumb-row td { padding: 2px 4px; }
-  .thumb-row img { height: 44px; max-width: 96px; }
-  .grid-thumb-ph { height: 44px; max-width: 96px; }
-  /* Correlated-value bar, conclusion narrative and remarks: compact in print. */
-  .sales-correlated { padding: 5px 10px; margin-top: 6px; }
-  .sales-correlated .sc-left { font-size: 13px; }
-  .sales-correlated .sc-right { font-size: 17px; }
-  .sales-narrative { margin-top: 6px; padding: 5px 10px; font-size: 11px; line-height: 1.4; }
-  .sheet .notes { margin-top: 6px; font-size: 10.5px; line-height: 1.4; }
   /* --- inputs become clean static text underlined by a thin solid rule --- */
   .inp, .numwrap input, .w-input, .final-field input,
   .cb-date, .landing-date, .cover-setup .cs-date, .tb-d-input {
