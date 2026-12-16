@@ -718,10 +718,10 @@ function googleMapBtn(getAddr, getCity, addPhoto, label = '🗺 Map') {
 
 // Build a "📋 Clipboard" paste button wired to uploadFile(f). Shared by the
 // Subject Photos panel and each Comparable's photos panel so both offer the
-// same one-click clipboard paste. On 127.0.0.1 the browser grants clipboard
-// access silently, so this is a true one-click paste; with no permission it
-// falls back to "click the button, then press Ctrl+V" (the button is a paste
-// target). `uploadFile` adds the pasted image to the right photo list.
+// same one-click clipboard paste. The read() runs directly inside the click
+// gesture (no intervening await) so Chromium pastes silently once permission is
+// granted; if the read throws, the button doubles as a paste target — click it,
+// then Ctrl+V. `uploadFile` adds the pasted image to the right photo list.
 function clipboardPasteBtn(uploadFile, label = '📋 Clipboard') {
   const pasteBtn = el('button', { class: 'btn tiny img-mode-btn', title: 'Paste an image from the clipboard' }, label);
   const doClipboardPaste = async () => {
@@ -743,25 +743,14 @@ function clipboardPasteBtn(uploadFile, label = '📋 Clipboard') {
       toast('Clipboard unavailable — open the app via http://127.0.0.1:5000 (not a network IP), or use Upload / drag-drop', true);
       return;
     }
+    // Call read() directly inside the click gesture — no await before it. An
+    // intervening await (e.g. a permissions.query) drops the user activation,
+    // and Chromium then treats the read as non-user-initiated and shows its
+    // "allow paste?" prompt instead of pasting silently. navigator.clipboard
+    // .requestPermission() is not implemented in Chromium/Edge, so there is
+    // nothing to gate on; read() either succeeds (permission already granted,
+    // or auto-granted on localhost) or throws, which the catch below handles.
     try {
-      // One-time permission grant (only prompts if not yet decided).
-      if (navigator.permissions?.query && navigator.clipboard.requestPermission) {
-        try {
-          const st = await navigator.permissions.query({ name: 'clipboard-read' });
-          if (st.state === 'prompt') {
-            const granted = await navigator.clipboard.requestPermission();
-            if (granted !== 'granted') {
-              toast('Clipboard blocked — click the button and press Ctrl+V instead', true);
-              pasteBtn.focus();
-              return;
-            }
-          } else if (st.state === 'denied') {
-            toast('Clipboard blocked in browser settings — click the button and press Ctrl+V instead', true);
-            pasteBtn.focus();
-            return;
-          }
-        } catch { /* query unsupported — fall through and try the read */ }
-      }
       await doClipboardPaste();
     } catch (e) {
       console.warn('clipboard paste failed', e);
