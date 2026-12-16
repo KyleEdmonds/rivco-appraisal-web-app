@@ -1888,8 +1888,9 @@ function compPhotosPanel(comp) {
   bindPhotoDrop(wrap, (files) => { for (const f of files) uploadFile(f); });
 
   // One-click clipboard paste (shared helper; wired to this comp's uploadFile,
-  // which adds the pasted image to comp.photos).
-  const pasteBtn = clipboardPasteBtn(uploadFile, '📋 Paste');
+  // which adds the pasted image to comp.photos). Uses the default "📋 Clipboard"
+  // label so the comp tabs match the Subject tab's button.
+  const pasteBtn = clipboardPasteBtn(uploadFile);
 
   // Add a Google Static Map image of the comp's address + city (shared helper;
   // tagged source 'map' so it stays with the report and is never uploaded).
