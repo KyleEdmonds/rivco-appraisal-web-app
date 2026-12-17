@@ -772,6 +772,73 @@ function clipboardPasteBtn(uploadFile, label = '📋 Clipboard') {
   return pasteBtn;
 }
 
+// Build a "🗂 Parcel Photos" button offering the images already saved to a
+// parcel's photo store (storage/parcel_photos/{apn} — attached from the parcel
+// page, or written there by an earlier finalize). Picking one adds a *reference*
+// to the existing file: no copy is made, and because the ref carries no dataUrl
+// flushPendingPhotos() skips it, so finalize never re-uploads what is already
+// on the server. `isAdded(name)` lets the picker grey out files already in the
+// list, so the same photo cannot be added twice.
+function parcelPhotosBtn(getApn, isAdded, addPhoto, label = '🗂 Parcel Photos') {
+  const btn = el('button', { class: 'btn tiny img-mode-btn', title: 'Add a photo already saved to this parcel' }, label);
+  btn.onclick = async () => {
+    const apn = String(getApn() || '').trim();
+    if (!apn) { toast('Set a parcel # first', true); return; }
+    let list;
+    try {
+      const r = await fetch(`/api/parcel-photos/${encodeURIComponent(apn)}`);
+      if (!r.ok) throw new Error(`status ${r.status}`);
+      list = await r.json();
+    } catch (e) {
+      toast(`Could not read the photos saved to ${apn}: ${e.message}`, true);
+      return;
+    }
+    if (!Array.isArray(list) || !list.length) {
+      toast(`No photos saved to ${apn} yet — attach them with Upload, or from the parcel page`, true);
+      return;
+    }
+    openParcelPhotoPicker(apn, list, isAdded, addPhoto);
+  };
+  return btn;
+}
+
+// Thumbnail picker for the parcel-photo store. One click adds the photo and
+// closes; Escape or a backdrop click cancels.
+function openParcelPhotoPicker(apn, list, isAdded, addPhoto) {
+  const grid = el('div', { class: 'overlay-body parcel-pick-grid' });
+  // Size the dialog to the store rather than always 720px: a parcel with a
+  // single photo otherwise renders a 150px thumbnail in a mostly-empty panel.
+  // 158px is one grid track (150px cell + 8px gap); 24px is the body padding.
+  const cols = Math.min(list.length, 4);
+  const width = Math.min(720, Math.max(320, cols * 158 + (cols - 1) * 8 + 24));
+  const panel = el('div', { class: 'overlay-panel parcel-pick-panel', style: `width:${width}px` }, [
+    el('div', { class: 'overlay-head' }, el('h2', {}, `Photos saved to ${apn}`)),
+    grid,
+  ]);
+  const backdrop = el('div', { class: 'overlay-backdrop' }, panel);
+  const close = () => {
+    backdrop.remove();
+    document.removeEventListener('keydown', onKey);
+  };
+  const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
+  backdrop.onclick = (e) => { if (e.target === backdrop) close(); };
+
+  for (const p of list) {
+    const added = isAdded(p.name);
+    const cell = el('button', {
+      class: `parcel-pick-cell${added ? ' added' : ''}`,
+      type: 'button',
+      disabled: added,
+      title: added ? 'Already added to this comp' : 'Add this photo',
+    }, photoImg(p.url, p.name), el('div', { class: 'parcel-pick-cap' }, added ? 'Added' : (p.added || '')));
+    if (!added) cell.onclick = () => { addPhoto({ source: 'upload', file: p.name }); close(); };
+    grid.append(cell);
+  }
+
+  document.addEventListener('keydown', onKey);
+  document.body.append(backdrop);
+}
+
 function subjectPhotosPanel() {
   const d = state.data;
   const p = d.property;
@@ -1885,9 +1952,17 @@ function compPhotosPanel(comp) {
   // tagged source 'map' so it stays with the report and is never uploaded).
   const mapBtn = googleMapBtn(() => comp.address, () => comp.city, addPhoto, '🌐 Add Google Map');
 
+  // Reuse an image already saved to this comp's parcel (attached from the parcel
+  // page, or written there by an earlier finalize) instead of uploading a copy.
+  const parcelBtn = parcelPhotosBtn(
+    () => apn,
+    (name) => comp.photos.some((ph) => ph.source === 'upload' && ph.file === name),
+    addPhoto,
+  );
+
   // The Google Images search button lives in the comp form head (next to View
   // Parcel), not in this photo-mode row — see compForm().
-  modeBtns.append(pasteBtn, uploadBtn, gisBtn, mapBtn);
+  modeBtns.append(pasteBtn, uploadBtn, parcelBtn, gisBtn, mapBtn);
   wrap.append(
     el('div', { class: 'img-panel-head' }, el('span', { class: 'img-panel-title' }, 'Comparable Photos'), modeBtns),
     grid,
