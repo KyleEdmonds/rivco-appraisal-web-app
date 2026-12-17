@@ -62,6 +62,8 @@ form input → state.data (JS) → scheduleAutosave() → IndexedDB (local crash
 
 **Critical invariant:** editing a form never writes to the server. The server row is created only by an explicit save. IndexedDB is refresh/crash recovery, not a copy.
 
+**Both server-write buttons prompt first.** **Save as WIP** (`onSaveWip`) and **Finalize** (`onFinalize`) each open the in-page `confirmDialog` (`main.js`) and return without writing if it is cancelled or Escape is pressed. Native `confirm()` is unusable here — this browser auto-cancels it, which previously made the button look like it did nothing. **Save as WIP** looks the existing WIP up *before* asking (`findExistingWip`), because there is exactly one WIP per APN + effective date: when one already exists the dialog says so and offers a danger-styled **Replace** rather than a plain **Save**, so the appraiser knows a second save overwrites the server copy instead of adding a row. `state.id` is only adopted after confirmation.
+
 ### Resuming from a "Save to PC" file
 
 **⬇ Save to PC** (`exportWip`, `core.js`) downloads the whole appraisal as `{ app: "rivco-appraisal", version, exportedAt, data }`, where `data` is the `portfolioPayload()` — every parcel, the active index and the view mode. **⬆ Load WIP** is the way back in: `parseWipExport` (`core.js`) reverses the envelope and `onWipFile` (`main.js`) applies it through the same `applyPortfolio(normalizePortfolio(...))` path the server load uses, then `commitNewAppraisal` opens it in the report builder. The button appears both in the staging toolbar and on the landing page beside **View all →**, sharing one lazily-created hidden file input on `<body>` so it survives view re-renders.

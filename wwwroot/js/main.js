@@ -1333,14 +1333,19 @@ async function onSaveWip() {
   const apn = (p.apn || '').trim();
   const eff = p.effectiveDate || '';
 
-  let adopted = false;
-  if (apn && state.id === null) {
-    const existing = await findExistingWip(apn, eff, null);
-    if (existing) {
-      state.id = existing.id;
-      adopted = true;
-    }
-  }
+  // Look the WIP up before asking, so the dialog can say what will actually
+  // happen: there is one WIP per APN + effective date, so saving again replaces
+  // the copy already on the server instead of adding a second one.
+  const existing = apn && state.id === null ? await findExistingWip(apn, eff, null) : null;
+  const adopted = !!existing;
+  const ok = await confirmDialog(
+    existing
+      ? `A WIP already exists for ${apn} at this effective date.\n`
+        + 'Saving replaces the copy already on the server.'
+      : 'Save this appraisal as a work-in-progress?\nIt can be resumed later from the WIP Archive.',
+    { title: 'Save as WIP', confirmLabel: adopted ? 'Replace' : 'Save', danger: adopted });
+  if (!ok) return;
+  if (existing) state.id = existing.id;
 
   try {
     // Photos land on the parcel page here too, not only at finalize: a WIP row
@@ -1411,9 +1416,11 @@ async function flushPendingPhotos(data) {
 // (server-side). Every finalized appraisal becomes exactly one permanent comp;
 // re-finalizing identical content is deduplicated.
 async function onFinalize() {
-  // No confirm() dialog: it is unreliable in this browser (auto-cancelled),
-  // which made the button appear to do nothing. Re-finalizing identical
-  // content is deduplicated server-side, so a stray click is harmless.
+  const ok = await confirmDialog(
+    'Finalize this appraisal?\n'
+    + 'It is archived as a permanent sales comp and added to the comp repository.',
+    { title: 'Finalize', confirmLabel: 'Finalize' });
+  if (!ok) return;
   try {
     await flushPendingPhotos(state.data);
     await flushPendingAttachments(state.data);
