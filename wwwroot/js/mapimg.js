@@ -4,7 +4,7 @@
 // endpoints. The browser fetches the ArcGIS World Imagery (satellite) and
 // World Transportation (street labels) PNGs directly — both services send
 // `Access-Control-Allow-Origin: *` — draws the parcel outlines + APN labels
-// onto a <canvas>, and returns a PNG data URL. No server image processing and
+// onto a <canvas>, and returns a JPEG data URL. No server image processing and
 // no server-side external HTTP calls remain.
 //
 // The projection, extent math, and drawing parameters mirror the former C#
@@ -13,6 +13,15 @@
 
 const MERC_K = 20037508.342789244; // Web Mercator (EPSG:102100) half-world
 const ASPECT = 16 / 9;
+
+// Composites are emitted as JPEG, not PNG. Chromium embeds a PNG <img> in the
+// printed PDF as FlateDecode raw RGB — roughly 3 bytes/pixel, so a 1525x900
+// composite costs ~4 MB of PDF — but passes a JPEG data URL straight through as
+// DCTDecode, which is 4-5x smaller for the same pixels. Measured on a full
+// report: 4.60 MB -> 2.82 MB. 0.9 is well above the point where the parcel
+// outlines, APN pills and pin glyphs show ringing.
+const COMPOSITE_MIME = 'image/jpeg';
+const COMPOSITE_QUALITY = 0.9;
 
 // --- projection -------------------------------------------------------------
 export function mercX(lng) { return (lng / 180) * MERC_K; }
@@ -421,6 +430,10 @@ export async function compositeRings(ringsByApn, { padding = 0.4, baseWidth = 12
   canvas.width = W; canvas.height = H;
   const ctx = canvas.getContext('2d');
   ctx.imageSmoothingQuality = 'high';
+  // JPEG has no alpha, so paint the page colour first: a tile that fails to
+  // fetch would otherwise reach the printed page as a black rectangle.
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, W, H);
   // Default: the same ArcGIS tiles the interactive map uses (World Imagery +
   // World Transportation labels) so the report matches the live map. When
   // `street` is set (comparable-sales map), draw the World Street Map road
@@ -487,7 +500,7 @@ export async function compositeRings(ringsByApn, { padding = 0.4, baseWidth = 12
     // interactive map's label.
     drawApnLabel(ctx, formatApn(apn), px, py, W, H, labelFont);
   }
-  return canvas.toDataURL('image/png');
+  return canvas.toDataURL(COMPOSITE_MIME, COMPOSITE_QUALITY);
 }
 
 // Assessor-packet style composite for the Map of Comparable Sales sheet.
@@ -574,6 +587,8 @@ export async function compositePacketMap(entries, { padding = 0.1, baseWidth = 1
   canvas.width = W; canvas.height = H;
   const ctx = canvas.getContext('2d');
   ctx.imageSmoothingQuality = 'high';
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, W, H);
   // Basemap: Google Static Maps through the server-side proxy when configured;
   // ArcGIS street tiles otherwise. The fitted zoom drives the scale bar.
   let baseZ = zoomForWidth(xmin, xmax, W);
@@ -645,7 +660,7 @@ export async function compositePacketMap(entries, { padding = 0.1, baseWidth = 1
     }
   });
   drawPacketChrome(ctx, W, H, baseZ, (ymin + ymax) / 2);
-  return canvas.toDataURL('image/png');
+  return canvas.toDataURL(COMPOSITE_MIME, COMPOSITE_QUALITY);
 }
 
 // A soft ellipse under the pin, offset down-right as if lit from the upper left.

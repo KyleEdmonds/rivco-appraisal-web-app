@@ -182,6 +182,15 @@ Each comp's photos panel offers **📋 Clipboard**, **📤 Upload**, **🗂 Parc
 
 A `map` photo is a Google Static Map captured from the parcel's address + city. It is **not** uploaded — the image is re-derivable, so `staticMapUrl(addr, city)` (`core.js`) builds the `/api/staticmap` proxy URL from the address and that same builder is the fallback whenever the ref has no embedded `dataUrl` (refs saved before data URLs were persisted). `googleMapBtn` uses the same builder, so the fetch and the render can't drift.
 
+### Printed image size
+
+The report is produced by `window.print()` and the browser's own print-to-PDF, so image weight is decided entirely by how each `<img>` reaches the page. Two things follow, both measured rather than assumed:
+
+- **Chromium dedupes identical image XObjects across the whole document.** A photo shown on three pages is stored once, so shrinking a thumbnail that is already shared frees nothing — an earlier attempt to downscale the sales-grid thumbnails *grew* the file (4.60 → 4.65 MB) because the shared full-size object stayed resident for the one page that still needed it.
+- **Encoding matters more than resolution.** A PNG `<img>` is embedded as FlateDecode raw RGB (~3 bytes/pixel), but a JPEG data URL passes straight through as DCTDecode. `mapimg.js` therefore emits its composites as JPEG (`COMPOSITE_MIME` / `COMPOSITE_QUALITY`, 0.9) instead of PNG. Measured on a full report: **4.60 MB → 2.81 MB**, with the packet map's pins, glyph halos and labels verified unchanged by eye. Because the canvas is painted with an opaque fill first, a tile that fails to fetch shows as white rather than black.
+
+The remaining weight is user-pasted photos, which enter as PNG data URLs through `readPendingPhoto` (`form.js`) and are stored as-is.
+
 ### Supporting attachments (`Attachment`)
 
 Per-parcel supporting PDFs (CoStar cap-rate / lease-rate comp lists, broker packets). `attachments: Attachment[]`; each entry is `{ id, name, source, dataUrl?, file?, createdAt }`:
