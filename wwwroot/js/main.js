@@ -1218,7 +1218,7 @@ function stagingToolbar() {
       el('span', { class: 'st-meta' }, '— sheets · 8.5×11'),
     ),
     el('div', { class: 'st-right' },
-      el('button', { class: 'st-btn', title: 'Download this appraisal as a JSON file', onclick: exportWip }, '⬇ Save to PC'),
+      el('button', { class: 'st-btn', title: 'Save pending photos to the parcel pages, then download this appraisal as a JSON file', onclick: onExportWip }, '⬇ Save to PC'),
       el('button', { class: 'st-btn', title: 'Print the report', onclick: printReport }, 'Print'),
       el('span', { class: 'st-sep' }),
       btn('−', 'Zoom out', () => zoomBy(-0.1)),
@@ -1227,6 +1227,19 @@ function stagingToolbar() {
       btn('Fit', 'Fit to width', zoomFit),
     ),
   );
+}
+
+// "Save to PC": flush pending photos to the parcel pages first, then download
+// the JSON. A failed upload is reported but does not block the download — the
+// export is lossless either way (it carries the base64 when the photos are
+// still pending), and the user can retry the upload.
+async function onExportWip() {
+  try {
+    await flushPendingPhotos(state.data);
+  } catch (e) {
+    toast(e.message, true);
+  }
+  exportWip();
 }
 
 // Print the report in place. The @media print rules in app.css hide all the
@@ -1284,6 +1297,10 @@ async function onSaveWip() {
   }
 
   try {
+    // Photos land on the parcel page here too, not only at finalize: a WIP row
+    // with base64 data URLs embedded would bloat the DB and the photos would
+    // never reach the parcel page. Aborting on failure keeps them pending.
+    await flushPendingPhotos(state.data);
     await flushPendingAttachments(state.data);
     const id = await saveCurrent();
     const t = activeTab();

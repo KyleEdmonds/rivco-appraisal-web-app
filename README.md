@@ -180,6 +180,8 @@ The header map in `core.js COSTAR_FIELD_MAP` is keyed to CoStar's export column 
 
 Each comp's photos panel offers **📋 Clipboard**, **📤 Upload**, **🗂 Parcel Photos**, **📍 Add Parcel Map**, **🌐 Add Google Map**. The third (`parcelPhotosBtn` / `openParcelPhotoPicker`, `form.js`) lists what is already saved to the comp's APN via `GET /api/parcel-photos/{apn}` and adds a **reference** to the chosen file — `{ source: "upload", file }` with no `dataUrl`. That matters: `flushPendingPhotos` (`main.js`) only uploads refs that carry a `dataUrl`, so a reused photo is never re-uploaded or duplicated on finalize. Files already in the comp are greyed out and disabled, so the same photo cannot be added twice.
 
+`flushPendingPhotos` (`main.js`) runs on **all three** save paths — Finalize, **Save as WIP** (`onSaveWip`), and **⬇ Save to PC** (`onExportWip`) — not just finalize. A WIP row with base64 data URLs embedded would bloat the DB and the photos would never reach the parcel page, so the WIP path aborts on upload failure exactly as finalize does (the photos stay pending and can be retried). The export path differs in one respect: a failed upload is reported but does **not** block the download, because the JSON is lossless either way — it carries the base64 while the photos are still pending.
+
 A `map` photo is a Google Static Map captured from the parcel's address + city. It is **not** uploaded — the image is re-derivable, so `staticMapUrl(addr, city)` (`core.js`) builds the `/api/staticmap` proxy URL from the address and that same builder is the fallback whenever the ref has no embedded `dataUrl` (refs saved before data URLs were persisted). `googleMapBtn` uses the same builder, so the fetch and the render can't drift.
 
 ### Printed image size
