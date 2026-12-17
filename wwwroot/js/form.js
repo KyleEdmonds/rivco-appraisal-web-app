@@ -3250,7 +3250,18 @@ export function renderForm() {
         const st = tabStatus(t.id);
         return el('button', {
           class: `tab ${t.id === formTab ? 'active' : ''}`,
-          onclick: () => { formTab = t.id; renderForm(); scrollToSection(t.id); },
+          onclick: () => {
+            formTab = t.id;
+            // The Comps tab edits one comparable at a time, and activeCompIdx is
+            // left pointing at whatever was touched last (adding a comp jumps it
+            // to the end). Opening the tab always lands on Comp 1 instead. The
+            // report has no 'comps' anchor — comp detail sheets are anchored
+            // comp-0, comp-1, … — so scroll to the first one explicitly.
+            const first = t.id === 'comps';
+            if (first) activeCompIdx = 0;
+            renderForm();
+            scrollToSection(first ? 'comp-0' : t.id);
+          },
         }, t.label, el('span', { class: `tab-status ${st === 'done' ? 'done' : ''}`, 'data-tab': t.id }, st === 'done' ? '✓' : '•'));
       }),
     ),
