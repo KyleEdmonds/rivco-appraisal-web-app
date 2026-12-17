@@ -176,7 +176,7 @@ The header map in `core.js COSTAR_FIELD_MAP` is keyed to CoStar's export column 
 
 ### Photo references (`PhotoRef`)
 
-`{ source: "gis" | "upload" | "map" | "none", file?: string, dataUrl?: string }`. Photos are references, never base64 blobs. Resolution (JS `resolvePhotoUrl`): `gis` → `gis:{apn}` marker, composited in the browser by `mapimg.js` (parcel geometry + Esri imagery); `upload` → `/api/parcel-photos/{apn}/{file}`; `none`/absent → no image. Uploaded photos live under `storage/parcel_photos/{apn}/`.
+`{ source: "gis" | "upload" | "map" | "none", file?: string, dataUrl?: string }`. Photos are references, never base64 blobs. Resolution (JS `resolvePhotoUrl`): `gis` → `gis:{apn}` marker, composited in the browser by `mapimg.js` (parcel geometry + Esri imagery); `upload` → `/api/parcel-photos/{apn}/{file}`; `none`/absent → no image. Uploaded photos live under `storage/parcel_photos/{apn}/`, and `POST /api/parcel-photos/{apn}` SHA-256 hashes each file against the APN's existing photos before writing: a repeat upload is not stored twice but reported back as the file it already matches (`{ saved, skipped: [{ original, existing }] }`), which is what keeps the parcel page from showing the same photo several times. Re-finalizing is covered by the same rule — a pending photo whose upload duplicates an existing one resolves to that file rather than failing the finalize.
 
 A `map` photo is a Google Static Map captured from the parcel's address + city. It is **not** uploaded — the image is re-derivable, so `staticMapUrl(addr, city)` (`core.js`) builds the `/api/staticmap` proxy URL from the address and that same builder is the fallback whenever the ref has no embedded `dataUrl` (refs saved before data URLs were persisted). `googleMapBtn` uses the same builder, so the fetch and the render can't drift.
 
@@ -340,4 +340,4 @@ Offline scripts that turn county exports into the files the app reads. Excluded 
 
 - Validation layer over the appraisal/comp model (a JS pass mirroring the reference app's Zod schemas)
 - Theme system (dark mode via `:root` variable overrides + theme picker)
-- Image compression/hashing for uploaded photos (resize + SHA-256 dedup)
+- Image compression for uploaded photos (resize; the SHA-256 dedup half is done)

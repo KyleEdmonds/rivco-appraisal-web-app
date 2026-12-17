@@ -1323,10 +1323,12 @@ async function flushPendingPhotos(data) {
       fd.append('file', new File([blob], `photo-${Date.now()}.${ext}`, { type: blob.type }));
       const r = await fetch(`/api/parcel-photos/${encodeURIComponent(apn)}`, { method: 'POST', body: fd });
       const res = await r.json();
-      if (res.saved && res.saved[0]) {
-        photo.file = res.saved[0];
-        delete photo.dataUrl;
-      } else throw new Error();
+      // A duplicate upload is saved as the file it already matches, not as a
+      // second copy — so an empty `saved` with a `skipped` entry still resolves.
+      const name = (res.saved && res.saved[0]) || (res.skipped && res.skipped[0] && res.skipped[0].existing);
+      if (!name) throw new Error();
+      photo.file = name;
+      delete photo.dataUrl;
     } catch {
       failed.push(apn);
     }
@@ -1656,7 +1658,13 @@ function drawPinPhotos(apn) {
     try {
       const r = await fetch(`/api/parcel-photos/${encodeURIComponent(apn)}`, { method: 'POST', body: fd });
       if (!r.ok) throw new Error();
-      toast(`${files.length} photo${files.length > 1 ? 's' : ''} attached to ${apn}`);
+      const res = await r.json();
+      const n = (res.saved || []).length;
+      const dupes = (res.skipped || []).length;
+      // Every file is either saved or a duplicate, so n === 0 means all were dupes.
+      if (n === 0) toast(`Already attached to ${apn} — ${dupes} duplicate${dupes > 1 ? 's' : ''} skipped`, true);
+      else if (dupes) toast(`${n} attached to ${apn}, ${dupes} duplicate${dupes > 1 ? 's' : ''} skipped`);
+      else toast(`${n} photo${n > 1 ? 's' : ''} attached to ${apn}`);
       loadPhotos();
     } catch { toast('Photo upload failed', true); }
   };

@@ -546,17 +546,43 @@ app.MapPost("/api/parcel-photos/{apn}", async (string apn, HttpContext ctx) =>
     var form = await ctx.Request.ReadFormAsync();
     if (form.Files.Count == 0) return Results.BadRequest(new { error = "no files" });
     Directory.CreateDirectory(dir);
+
+    // Re-uploading the same image is easy to do (paste the same screenshot twice,
+    // finalize twice), and each copy used to land under a fresh GUID name so the
+    // parcel page showed the same photo several times. Hash existing files so a
+    // duplicate can be reported back as the file it already matches.
+    var existing = new Dictionary<string, string>();
+    foreach (var path in Directory.EnumerateFiles(dir).Where(f => !f.EndsWith(".tmp")))
+    {
+        try
+        {
+            var bytes = await File.ReadAllBytesAsync(path);
+            existing[Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes))] = Path.GetFileName(path);
+        }
+        catch { /* unreadable file — ignore */ }
+    }
+
     var saved = new List<string>();
+    var skipped = new List<object>();
     foreach (var f in form.Files)
     {
+        await using var ms = new MemoryStream();
+        await f.CopyToAsync(ms);
+        var bytes = ms.ToArray();
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+        if (existing.TryGetValue(hash, out var matched))
+        {
+            skipped.Add(new { original = f.FileName, existing = matched });
+            continue;
+        }
         var ext = Path.GetExtension(f.FileName).ToLowerInvariant();
         if (ext is not (".jpg" or ".jpeg" or ".png" or ".gif" or ".webp")) ext = ".jpg";
         var name = $"{DateTime.Now:yyyyMMdd_HHmmss}_{Guid.NewGuid():N}{ext}";
-        await using var fs = File.Create(Path.Combine(dir, name));
-        await f.CopyToAsync(fs);
+        await File.WriteAllBytesAsync(Path.Combine(dir, name), bytes);
+        existing[hash] = name; // also catches repeats within the same batch
         saved.Add(name);
     }
-    return Results.Ok(new { saved });
+    return Results.Ok(new { saved, skipped });
 });
 
 app.MapGet("/api/parcel-photos/{apn}/{name}", (string apn, string name) =>
