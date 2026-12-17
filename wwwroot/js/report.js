@@ -1858,4 +1858,12 @@ export function scrollToSection(sectionId) {
 // window.print(), and the @media print rules in app.css lay the sheets out at
 // exact 8.5×11 with one sheet per page. This gives vector text, small files,
 // and zero client-side dependencies (jsPDF/html2canvas were removed).
+//
+// Image size is NOT worth optimizing here. Chromium dedupes identical image
+// XObjects across the whole document, so a photo shown in both the sales grid
+// and a comp detail sheet is stored once however many pages reference it, and
+// each distinct image is already close to the resolution its largest box needs.
+// Measured: downscaling the sales-grid thumbnails shrank embedded image data by
+// 2 MB but grew the file (4.60 -> 4.65 MB), because the shared 1525x900 object
+// stayed resident for the one page that still needed it.
 
