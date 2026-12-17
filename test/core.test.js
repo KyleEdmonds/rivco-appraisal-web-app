@@ -15,7 +15,7 @@ import {
   fmtCurrency, fmtNumber, fmtPct, fmtAcresNum, fmtCurrencyRounded,
   roundTo1000, roundTo5000, floorTo1000, titleCase, normalizeCity, fmtDate, fmtDateMDY, todayISO, compKey,
   salesBasisArea, linkSalesValue, fmtCurrencyExact,
-  hasCostData, hasIncomeData,
+  hasCostData, hasIncomeData, parseWipExport,
 } from '../wwwroot/js/core.js';
 
 // --- fixtures --------------------------------------------------------------
@@ -645,4 +645,34 @@ test('a missing basis area keeps the typed value rather than zeroing it', () => 
 test('fmtCurrencyExact keeps the cents fmtCurrency drops', () => {
   assert.equal(fmtCurrencyExact(278421.856), '$278,421.86');
   assert.equal(fmtCurrency(278421.856), '$278,422');
+});
+
+// --- WIP export / import round trip -----------------------------------------
+
+test('parseWipExport reads the export envelope back to its appraisal', () => {
+  const parcel = createEmptyParcel('123-456-789');
+  const doc = parseWipExport(JSON.stringify({
+    app: 'rivco-appraisal', version: 2, exportedAt: '2026-12-16T00:00:00.000Z',
+    data: { parcels: [parcel], activeParcelIndex: 0, viewMode: 'parcel' },
+  }));
+  assert.equal(doc.parcels[0].property.apn, '123-456-789');
+});
+
+test('parseWipExport accepts a bare appraisal or portfolio document', () => {
+  const single = { property: { apn: 'AAA' } };
+  assert.deepEqual(parseWipExport(JSON.stringify(single)), single);
+  const pf = { parcels: [{ property: { apn: 'BBB' } }], activeParcelIndex: 0 };
+  assert.equal(parseWipExport(JSON.stringify(pf)).parcels[0].property.apn, 'BBB');
+});
+
+test('parseWipExport rejects anything that is not one of our exports', () => {
+  for (const [text, why] of [
+    ['not json', 'garbage'],
+    ['[1,2,3]', 'a bare array'],
+    ['{"app":"rivco-appraisal"}', 'an envelope with no data'],
+    ['{"app":"other","data":{"nope":1}}', 'a foreign document'],
+    ['{"data":{"property":null}}', 'a data node with no parcel'],
+  ]) {
+    assert.throws(() => parseWipExport(text), { message: /.+/ }, why);
+  }
 });

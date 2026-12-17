@@ -3,7 +3,7 @@
 // Left pane: control bar (dates + APN search) + tabbed form
 // Right pane: report staging. Draggable split handle between them.
 // ---------------------------------------------------------------------------
-import { el, toast, refreshTopBar, api, state, saveCurrent, loadAppraisal, newAppraisal, fmtCurrency, fmtNumber, fmtAcresNum, titleCase, normalizeCity, fmtDate, scheduleAutosave, exportWip, workspace, activeTab, addTab, closeTab, snapshotActiveTab, restoreWorkspaceLocal, clearLocalWorkspace, applyPortfolio, normalizePortfolio, portfolioPayload, isPortfolio, activeParcelIndex, selectParcel, setViewMode, addParcel, removeParcel, createEmptyParcel, tabCaseType } from './core.js';
+import { el, toast, refreshTopBar, api, state, saveCurrent, loadAppraisal, newAppraisal, fmtCurrency, fmtNumber, fmtAcresNum, titleCase, normalizeCity, fmtDate, scheduleAutosave, exportWip, parseWipExport, workspace, activeTab, addTab, closeTab, snapshotActiveTab, restoreWorkspaceLocal, clearLocalWorkspace, applyPortfolio, normalizePortfolio, portfolioPayload, isPortfolio, activeParcelIndex, selectParcel, setViewMode, addParcel, removeParcel, createEmptyParcel, tabCaseType } from './core.js';
 import { renderForm, setTab, loadRepo, commitCoverApn } from './form.js';
 import { renderReport, fitSheets, zoomBy, zoomFit } from './report.js';
 import { interactiveParcelMap, reverseGeocode, parseWktRings } from './mapimg.js';
@@ -385,7 +385,10 @@ async function showLanding() {
   const recentPanel = el('div', { class: 'landing-recent' },
     el('div', { class: 'landing-recent-head' },
       el('h2', { class: 'landing-recent-title' }, 'Recent Appraisals'),
-      el('button', { class: 'linklike', onclick: showList }, 'View all →'),
+      el('div', { class: 'landing-recent-actions' },
+        el('button', { class: 'linklike', title: 'Resume from a WIP file saved with "Save to PC"', onclick: pickWipFile }, 'Load WIP file'),
+        el('button', { class: 'linklike', onclick: showList }, 'View all →'),
+      ),
     ),
   );
   if (!recent.length) {
@@ -1218,6 +1221,7 @@ function stagingToolbar() {
       el('span', { class: 'st-meta' }, '— sheets · 8.5×11'),
     ),
     el('div', { class: 'st-right' },
+      el('button', { class: 'st-btn', title: 'Resume from a WIP file saved with "Save to PC"', onclick: pickWipFile }, '⬆ Load WIP'),
       el('button', { class: 'st-btn', title: 'Save pending photos to the parcel pages, then download this appraisal as a JSON file', onclick: onExportWip }, '⬇ Save to PC'),
       el('button', { class: 'st-btn', title: 'Print the report', onclick: printReport }, 'Print'),
       el('span', { class: 'st-sep' }),
@@ -1240,6 +1244,48 @@ async function onExportWip() {
     toast(e.message, true);
   }
   exportWip();
+}
+
+// One hidden file input, shared by every "Load WIP" button (the staging
+// toolbar and the landing page). Created lazily and kept on <body> so it
+// survives the view re-renders that would otherwise unmount it.
+let wipImportInput = null;
+function pickWipFile() {
+  if (!wipImportInput || !wipImportInput.isConnected) {
+    wipImportInput = el('input', {
+      type: 'file', accept: '.json,application/json',
+      style: 'display:none', onchange: onWipFile,
+    });
+    document.body.appendChild(wipImportInput);
+  }
+  wipImportInput.value = '';   // so picking the same file again still fires change
+  wipImportInput.click();
+}
+
+// Resume from a "Save to PC" file. The imported appraisal is a copy, so it gets
+// no server id of its own — hitting Save as WIP afterwards adopts (or creates)
+// the WIP for its APN + effective date rather than clobbering an unrelated row.
+async function onWipFile(e) {
+  const input = e.target;
+  const file = input.files && input.files[0];
+  if (!file) return;
+  let data;
+  try {
+    data = parseWipExport(await file.text());
+  } catch (err) {
+    toast(`Import failed: ${err.message}`, true);
+    return;
+  }
+  try {
+    snapshotActiveTab();   // preserve the active tab's edits before resetting state
+    state.id = null;
+    applyPortfolio(normalizePortfolio(data));
+    const p = state.data.property;
+    commitNewAppraisal(`Loaded ${file.name} — ${state.portfolio.parcels.length} parcel${state.portfolio.parcels.length > 1 ? 's' : ''}. Save as WIP to keep it on the server.`);
+    if (!p.apn && !p.address) toast('That file has no APN or address — check it is a WIP export.', true);
+  } catch (err) {
+    toast(`Import failed: ${err.message}`, true);
+  }
 }
 
 // Print the report in place. The @media print rules in app.css hide all the

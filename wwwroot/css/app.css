@@ -2749,6 +2749,7 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; line-height: 1
 .landing-recent-title {
   font-size: 13px; font-weight: 700; color: var(--navy); letter-spacing: 0.02em; margin: 0;
 }
+.landing-recent-actions { display: flex; align-items: baseline; gap: 14px; }
 .landing-recent-list {
   border: 1px solid var(--line-strong); border-radius: 0; overflow: hidden; background: #fff;
   box-shadow: var(--shadow-sm);

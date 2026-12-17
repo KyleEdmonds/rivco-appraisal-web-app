@@ -1432,6 +1432,33 @@ export function exportWip() {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+// Parse a "Save to PC" export back into an appraisal document. Throws a
+// readable message for anything that is not one of ours, so the caller can show
+// it verbatim. Accepts the { app, version, data } envelope as well as a bare
+// appraisal or portfolio document (hand-edited or from an older export).
+//
+// Photos travel as references, not bytes: exportWip flushes pending uploads to
+// the parcel page first, so an imported doc resolves them through
+// /api/parcel-photos/{apn}/{file} exactly like a server-loaded WIP does.
+export function parseWipExport(text) {
+  let doc;
+  try {
+    doc = JSON.parse(String(text ?? ''));
+  } catch {
+    throw new Error('that file is not valid JSON');
+  }
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) {
+    throw new Error('that file is not a WIP export');
+  }
+  const data = doc.app === 'rivco-appraisal'
+    ? doc.data
+    : (doc.data && typeof doc.data === 'object' ? doc.data : doc);
+  if (!data || typeof data !== 'object' || (!data.property && !Array.isArray(data.parcels))) {
+    throw new Error('that file carries no appraisal data');
+  }
+  return data;
+}
+
 // --- local (machine-only) comp store -----------------------------------------
 // CSV-imported comps live in localStorage: they exist only on this machine,
 // in this browser. Permanent comps (finalized appraisals) live server-side.

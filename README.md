@@ -62,6 +62,12 @@ form input → state.data (JS) → scheduleAutosave() → IndexedDB (local crash
 
 **Critical invariant:** editing a form never writes to the server. The server row is created only by an explicit save. IndexedDB is refresh/crash recovery, not a copy.
 
+### Resuming from a "Save to PC" file
+
+**⬇ Save to PC** (`exportWip`, `core.js`) downloads the whole appraisal as `{ app: "rivco-appraisal", version, exportedAt, data }`, where `data` is the `portfolioPayload()` — every parcel, the active index and the view mode. **⬆ Load WIP** is the way back in: `parseWipExport` (`core.js`) reverses the envelope and `onWipFile` (`main.js`) applies it through the same `applyPortfolio(normalizePortfolio(...))` path the server load uses, then `commitNewAppraisal` opens it in the report builder. The button appears both in the staging toolbar and on the landing page beside **View all →**, sharing one lazily-created hidden file input on `<body>` so it survives view re-renders.
+
+Two consequences worth knowing. The imported appraisal is a **copy** — `state.id` is cleared, because `portfolioPayload()` carries no server row — so the next **Save as WIP** adopts or creates the WIP for that APN rather than overwriting an unrelated row. And photos travel as **references, not bytes**: the export flushes pending uploads to the parcel page first, so an imported document resolves them through `/api/parcel-photos/{apn}/{file}` exactly like a server-loaded WIP and they render in the preview. A ref that is still pending (a `map` photo, or an upload that failed) keeps its `dataUrl` and round-trips as base64.
+
 ---
 
 ## Repository layout
